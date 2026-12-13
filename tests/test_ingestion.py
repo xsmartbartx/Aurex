@@ -39,6 +39,23 @@ def latest_versions(code: str) -> list[tuple]:
     return [(r.ref_time.date().isoformat(), r.version, float(r.value)) for r in rows]
 
 
+def test_a_value_is_known_from_when_it_is_stored_at_the_latest(transport, account):
+    # Its estimated publication lies after the moment of storing (a value fetched on its own day, or dated
+    # ahead): it must still count as known now, or "as of now" reads would hide it.
+    day = (datetime.now(UTC) + timedelta(days=2)).date().isoformat()
+    transport(serve(fx_csv([("XTK", day, "1.2500")])))
+    assert run_dataset("ecb-fx").status == "success"
+    with system_session() as session:
+        row = session.execute(
+            select(Observation.known_at, Observation.ingested_at)
+            .join(Series, Series.id == Observation.series_id)
+            .where(Series.code == "ECB:EXR:XTK")
+        ).one()
+        assert row.known_at <= row.ingested_at <= datetime.now(UTC)
+        now = access.series_data(session, account.scope(), "ECB:EXR:XTK", as_of=datetime.now(UTC))
+    assert [p.v for p in now.points] == [1.25]
+
+
 def test_ecb_fx_contract_and_point_in_time_versions(transport, account):
     transport(serve(fx_csv([("XTS", "2024-03-01", "1.5000"), ("XTS", "2024-03-04", "1.5100")])))
     first = run_dataset("ecb-fx")

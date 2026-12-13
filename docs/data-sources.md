@@ -30,4 +30,6 @@ License register) is the source of truth the system enforces.
 
 Point-in-time reads use `known_at`. Where the provider states no publication time a conservative estimate
 is used: daily ECB series +36 hours, monthly +35 days, quarterly +50 days. ECB reference rates are known
-at 15:00 UTC on their day. Revisions are stored as new versions with the time they were seen.
+at 15:00 UTC on their day. An estimate is never later than the moment AUREX stores the value, so a value
+fetched on its own day counts as known from then. Revisions are stored as new versions with the time they
+were seen.

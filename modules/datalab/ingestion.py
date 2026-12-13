@@ -385,11 +385,13 @@ FROM (
 ) l WHERE s.id = l.series_id
 """
 
+# A first version is known from the estimated publication time, but never later than now: a value AUREX
+# stores is known to AUREX from that moment, so a same-day estimate must not hide it from "as of now" reads.
 _INSERT_VERSIONS = """
 INSERT INTO observations (series_id, ref_time, version, value, open, high, low, volume, known_at, quality,
                           run_id, tenant_id)
 SELECT i.series_id, i.ref_time, COALESCE(cur.version, 0) + 1, i.value, i.open, i.high, i.low, i.volume,
-       CASE WHEN cur.version IS NULL THEN COALESCE(i.known_at, now()) ELSE now() END, i.quality,
+       CASE WHEN cur.version IS NULL THEN LEAST(COALESCE(i.known_at, now()), now()) ELSE now() END, i.quality,
        %(run)s, %(tenant)s
 FROM _obs_in i
 LEFT JOIN LATERAL (
