@@ -102,7 +102,8 @@ def _rows(flow: str, key: str, start: date | None) -> list[_Row]:
 
 
 # When the portal does not state a publication time, a conservative estimate is used so that point-in-time
-# reads never see a value before it could have been known (docs/data-sources.md).
+# reads never see a value before it could have been known (docs/data-sources.md). Storage caps the estimate
+# at the moment the value is stored, so a value fetched on its own day is not dated in the future.
 PUBLICATION_LAG = {
     "D": timedelta(days=1, hours=12),
     "B": timedelta(days=1, hours=12),
