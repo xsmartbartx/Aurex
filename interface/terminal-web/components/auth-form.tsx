@@ -22,6 +22,22 @@ export function AuthForm({ mode, token }: { mode: Mode; token?: string }) {
   const [busy, setBusy] = useState(false);
   // After "forgot": whether this deployment sends email, so the page can say what happens next.
   const [requested, setRequested] = useState<{ emailEnabled: boolean } | null>(null);
+  // After a right password on an account with two-factor sign-in: the challenge the code completes.
+  const [challenge, setChallenge] = useState<string | null>(null);
+
+  async function submitCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const code = String(new FormData(event.currentTarget).get("code") ?? "").trim();
+    setBusy(true);
+    setError(null);
+    try {
+      await api.post("/auth/login/mfa", { challenge, code });
+      router.replace(safeNext(params.get("next")));
+    } catch (failure) {
+      setError(describeError(failure));
+      setBusy(false);
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -36,13 +52,26 @@ export function AuthForm({ mode, token }: { mode: Mode; token?: string }) {
     setError(null);
     try {
       if (mode === "login") {
-        await api.post("/auth/login", { email: value("email"), password });
+        const answer = await api.post<{ status: string; challenge?: string }>(
+          "/auth/login", { email: value("email"), password },
+        );
+        if (answer.status === "mfa_required" && answer.challenge) {
+          setChallenge(answer.challenge);
+          setBusy(false);
+          return;
+        }
       } else if (mode === "signup") {
         await api.post("/auth/signup", {
           email: value("email"), password, display_name: value("name"), organization: value("organization"),
         });
       } else if (mode === "invite") {
-        await api.post("/auth/invites/accept", { token, password, display_name: value("name") });
+        const answer = await api.post<{ status: string }>(
+          "/auth/invites/accept", { token, password, display_name: value("name") },
+        );
+        if (answer.status === "sign_in_required") {
+          router.replace("/login?joined=1"); // two-factor accounts finish by signing in with their code
+          return;
+        }
       } else if (mode === "forgot") {
         const answer = await api.post<{ email_enabled: boolean }>("/auth/password/forgot", { email: value("email") });
         setRequested({ emailEnabled: answer.email_enabled });
@@ -76,7 +105,30 @@ export function AuthForm({ mode, token }: { mode: Mode; token?: string }) {
           <span className="grid h-7 w-7 place-items-center rounded-sm bg-gold text-[12px] font-black text-ink">Au</span>
           <span className="text-[15px] font-semibold tracking-[0.2em]">AUREX</span>
         </Link>
-        {requested ? (
+        {challenge ? (
+          <form onSubmit={submitCode} className="space-y-3.5 rounded-md border border-line bg-panel p-5">
+            <h1 className="text-[15px] font-semibold">Two-factor sign-in</h1>
+            <p className="text-[12px] text-dim">
+              Enter the 6-digit code from your authenticator app, or one of your recovery codes.
+            </p>
+            <Field label="Code">
+              <Input name="code" required autoFocus autoComplete="one-time-code" inputMode="text"
+                     minLength={6} maxLength={20} placeholder="123456" className="num tracking-[0.2em]" />
+            </Field>
+            {error && (
+              <p role="alert" className="rounded border border-down/30 bg-down/5 px-2.5 py-1.5 text-[12px] text-down">
+                {error}
+              </p>
+            )}
+            <Button type="submit" variant="primary" disabled={busy} className="w-full">
+              {busy ? "Checking…" : "Sign in"}
+            </Button>
+            <button type="button" onClick={() => { setChallenge(null); setError(null); }}
+                    className="w-full text-center text-[11.5px] text-dim hover:text-gold">
+              Use a different account
+            </button>
+          </form>
+        ) : requested ? (
           <div role="status" className="space-y-3 rounded-md border border-line bg-panel p-5">
             <h1 className="text-[15px] font-semibold">{title}</h1>
             {requested.emailEnabled ? (
@@ -97,6 +149,11 @@ export function AuthForm({ mode, token }: { mode: Mode; token?: string }) {
             {mode === "login" && params.get("reset") === "1" && (
               <p role="status" className="rounded border border-up/30 bg-up/5 px-2.5 py-1.5 text-[12px] text-up">
                 Your password was changed. Sign in with the new one.
+              </p>
+            )}
+            {mode === "login" && params.get("joined") === "1" && (
+              <p role="status" className="rounded border border-up/30 bg-up/5 px-2.5 py-1.5 text-[12px] text-up">
+                You joined the team. Sign in, with your two-factor code, to open it.
               </p>
             )}
             {mode === "invite" && (

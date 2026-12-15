@@ -7,7 +7,7 @@ from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -37,6 +37,12 @@ class User(IdMixin, CreatedMixin, Base):
     is_platform_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Two-factor sign-in (security/mfa.py). The TOTP secret is stored encrypted with a key derived from
+    # AUREX_SECRET_KEY; it is set when setup starts and counts only once totp_enabled_at is set.
+    totp_secret_enc: Mapped[str | None] = mapped_column(String(500))
+    totp_enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The last accepted 30-second step, so one code cannot be used twice.
+    totp_last_step: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class Membership(CreatedMixin, Base):
@@ -102,6 +108,17 @@ class PasswordReset(IdMixin, CreatedMixin, Base):
     # The platform administrator who issued the link; empty when the account holder asked for it.
     requested_by: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class MfaRecoveryCode(IdMixin, CreatedMixin, Base):
+    """One-time codes that stand in for the authenticator app. Only hashes are stored; like password resets the
+    table has no tenant and the application role cannot read it (row-level security without a policy)."""
+
+    __tablename__ = "mfa_recovery_codes"
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True)
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

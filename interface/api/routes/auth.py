@@ -14,7 +14,7 @@ from interface.api.deps import AdminDep, DbDep, ScopeDep, attachment, client_ip
 from modules.integration import mail
 from modules.logging import record_audit
 from modules.validation import Strict
-from security import auth, privacy
+from security import auth, mfa, privacy
 from security.controls import rate_limiter, usage_today
 from security.models import ApiKey, Membership, Tenant, User
 from security.plans import get_plan
@@ -56,6 +56,20 @@ class PasswordResetIn(Strict):
 
 class ResetIssue(Strict):
     email: EmailStr
+
+
+class MfaLogin(Strict):
+    challenge: str = Field(min_length=20, max_length=300)
+    code: str = Field(min_length=6, max_length=20)
+
+
+class MfaCode(Strict):
+    code: str = Field(min_length=6, max_length=20)
+
+
+class MfaDisable(Strict):
+    password: str = Field(min_length=1, max_length=200)
+    code: str = Field(min_length=6, max_length=20)
 
 
 class AccountDelete(Strict):
@@ -104,13 +118,68 @@ def sign_in(body: SignIn, request: Request, response: Response) -> dict:
     rate_limiter.check(f"login:{body.email.lower()}", 8, 300)
     try:
         with system_session() as session:
-            token = auth.sign_in(session, email=body.email, password=body.password)
+            result = auth.sign_in(session, email=body.email, password=body.password)
     except Unauthenticated:
         with system_session() as session:
             record_audit(session, action="auth.sign_in", outcome="denied")
         raise
+    if result.challenge:
+        # The password was right; the authenticator code completes the sign-in (POST /auth/login/mfa).
+        return {"status": "mfa_required", "challenge": result.challenge}
+    _set_cookie(response, result.token)
+    return {"status": "ok"}
+
+
+@router.post("/login/mfa")
+def sign_in_second_step(body: MfaLogin, request: Request, response: Response) -> dict:
+    rate_limiter.check(f"mfa:{client_ip(request)}", 20, 300)
+    try:
+        user_id = mfa.read_challenge(body.challenge)
+        rate_limiter.check(f"mfa:{user_id}", 5, 300)  # six digits must not be guessable by retrying
+        with system_session() as session:
+            token = mfa.complete_challenge(session, challenge=body.challenge, code=body.code)
+    except Unauthenticated:
+        with system_session() as session:
+            record_audit(session, action="auth.mfa_passed", outcome="denied")
+        raise
     _set_cookie(response, token)
     return {"status": "ok"}
+
+
+@router.post("/mfa/setup")
+def mfa_setup(scope: ScopeDep) -> dict:
+    with system_session() as session:
+        return mfa.start_setup(session, scope)
+
+
+@router.post("/mfa/enable")
+def mfa_enable(body: MfaCode, scope: ScopeDep) -> dict:
+    rate_limiter.check(f"mfa-setup:{scope.user_id}", 10, 300)
+    with system_session() as session:
+        return {"status": "enabled", "recovery_codes": mfa.enable(session, scope, code=body.code)}
+
+
+@router.post("/mfa/disable")
+def mfa_disable(body: MfaDisable, scope: ScopeDep) -> dict:
+    rate_limiter.check(f"mfa-setup:{scope.user_id}", 10, 300)
+    with system_session() as session:
+        mfa.disable(session, scope, password=body.password, code=body.code)
+    return {"status": "disabled"}
+
+
+@router.post("/mfa/recovery-codes")
+def mfa_recovery_codes(body: MfaCode, scope: ScopeDep) -> dict:
+    rate_limiter.check(f"mfa-setup:{scope.user_id}", 10, 300)
+    with system_session() as session:
+        return {"recovery_codes": mfa.regenerate_recovery_codes(session, scope, code=body.code)}
+
+
+@router.post("/admin/mfa-reset")
+def mfa_admin_reset(body: ResetIssue, scope: AdminDep) -> dict:
+    """The deployment administrator turns two-factor off for an account that lost its app and recovery codes."""
+    with system_session() as session:
+        mfa.admin_reset(session, scope, email=body.email)
+    return {"status": "disabled"}
 
 
 @router.post("/logout")
@@ -179,6 +248,8 @@ def accept_invite(body: InviteAccept, request: Request, response: Response) -> d
     rate_limiter.check(f"invite:{client_ip(request)}", 20, 300)
     with system_session() as session:
         token = auth.accept_invite(session, token=body.token, password=body.password, display_name=body.display_name)
+    if token is None:
+        return {"status": "sign_in_required"}  # the account uses two-factor sign-in
     _set_cookie(response, token)
     return {"status": "ok"}
 
@@ -222,6 +293,7 @@ def me(scope: ScopeDep) -> dict:
             "email": user.email,
             "display_name": user.display_name,
             "platform_admin": user.is_platform_admin,
+            "mfa_enabled": mfa.enabled(user),
         },
         "tenant": {
             "id": tenant.id,

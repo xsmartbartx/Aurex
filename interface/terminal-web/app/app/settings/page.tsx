@@ -68,7 +68,127 @@ function Profile() {
           ))}
         </div>
       )}
+      <TwoFactor />
       <YourData />
+    </div>
+  );
+}
+
+function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
+  return (
+    <div className="space-y-2 rounded border border-gold/40 bg-gold/5 p-3 text-[12px]">
+      <p className="text-fg">
+        Save these recovery codes somewhere safe, such as a password manager. Each one signs you in once if you lose
+        your phone. They are shown only now.
+      </p>
+      <div className="num grid grid-cols-2 gap-1 rounded bg-ink p-2 text-[12.5px] tracking-wider">
+        {codes.map((code) => <span key={code}>{code}</span>)}
+      </div>
+      <div className="flex gap-2">
+        <Button size="sm" onClick={() => navigator.clipboard.writeText(codes.join("\n"))}><Copy size={11} /> Copy</Button>
+        <Button size="sm" variant="primary" onClick={onDone}>I saved them</Button>
+      </div>
+    </div>
+  );
+}
+
+function TwoFactor() {
+  const { me, reload } = useSession();
+  const { run, note } = useAction();
+  const [setup, setSetup] = useState<{ secret: string; qr: string } | null>(null);
+  const [codes, setCodes] = useState<string[] | null>(null);
+  const [action, setAction] = useState<"disable" | "renew" | null>(null);
+  const enabled = me.user.mfa_enabled;
+  const codeInput = <Input name="code" required minLength={6} maxLength={20} autoComplete="one-time-code" className="num w-40" placeholder="123456" />;
+  return (
+    <div className="space-y-3 border-t border-line pt-4">
+      <h2 className="flex items-center gap-2 text-[13px] font-semibold">
+        Two-factor sign-in {enabled ? <Badge tone="up">on</Badge> : <Badge>off</Badge>}
+      </h2>
+      {codes ? (
+        <RecoveryCodes codes={codes} onDone={() => { setCodes(null); reload(); }} />
+      ) : setup ? (
+        <form className="space-y-3" onSubmit={async (event: FormEvent<HTMLFormElement>) => {
+          event.preventDefault();
+          const code = String(new FormData(event.currentTarget).get("code"));
+          await run(async () => {
+            const result = await api.post<{ recovery_codes: string[] }>("/auth/mfa/enable", { code });
+            setSetup(null);
+            setCodes(result.recovery_codes);
+          });
+        }}>
+          <p className="text-[12px] text-dim">
+            Scan this code with an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, …),
+            then enter the 6-digit code it shows.
+          </p>
+          {/* eslint-disable-next-line @next/next/no-img-element -- a generated data URI, nothing to optimize */}
+          <img src={setup.qr} alt="QR code for your authenticator app" width={168} height={168} className="rounded bg-white" />
+          <p className="text-[11.5px] text-faint">
+            Can&apos;t scan it? Enter this key:{" "}
+            <code className="num rounded bg-ink px-1.5 py-0.5 text-fg">{setup.secret.match(/.{1,4}/g)?.join(" ")}</code>
+          </p>
+          <Field label="Code from the app">{codeInput}</Field>
+          {note}
+          <div className="flex gap-2">
+            <Button type="submit" variant="primary">Turn on</Button>
+            <Button type="button" variant="ghost" onClick={() => setSetup(null)}>Cancel</Button>
+          </div>
+        </form>
+      ) : !enabled ? (
+        <>
+          <p className="text-[12px] text-dim">
+            Ask for a code from your phone after the password, so a stolen password alone cannot open your account.
+          </p>
+          {note}
+          <Button onClick={() => run(async () => setSetup(await api.post<{ secret: string; qr: string }>("/auth/mfa/setup")))}>
+            <KeyRound size={12} /> Set up two-factor sign-in
+          </Button>
+        </>
+      ) : action === "disable" ? (
+        <form className="space-y-3" onSubmit={async (event: FormEvent<HTMLFormElement>) => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          if (await run(() => api.post("/auth/mfa/disable", { password: String(form.get("password")), code: String(form.get("code")) }))) {
+            setAction(null);
+            reload();
+          }
+        }}>
+          <Field label="Your password"><Input name="password" type="password" required autoComplete="current-password" /></Field>
+          <Field label="Code from the app, or a recovery code">{codeInput}</Field>
+          {note}
+          <div className="flex gap-2">
+            <Button type="submit" variant="danger">Turn off</Button>
+            <Button type="button" variant="ghost" onClick={() => setAction(null)}>Cancel</Button>
+          </div>
+        </form>
+      ) : action === "renew" ? (
+        <form className="space-y-3" onSubmit={async (event: FormEvent<HTMLFormElement>) => {
+          event.preventDefault();
+          const code = String(new FormData(event.currentTarget).get("code"));
+          await run(async () => {
+            const result = await api.post<{ recovery_codes: string[] }>("/auth/mfa/recovery-codes", { code });
+            setAction(null);
+            setCodes(result.recovery_codes);
+          });
+        }}>
+          <p className="text-[12px] text-dim">New codes replace the old ones, which stop working.</p>
+          <Field label="Code from the app">{codeInput}</Field>
+          {note}
+          <div className="flex gap-2">
+            <Button type="submit" variant="primary">Create new codes</Button>
+            <Button type="button" variant="ghost" onClick={() => setAction(null)}>Cancel</Button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <p className="text-[12px] text-dim">Signing in asks for a code from your authenticator app after the password.</p>
+          {note}
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => setAction("renew")}>New recovery codes</Button>
+            <Button variant="danger" onClick={() => setAction("disable")}>Turn off…</Button>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -461,6 +581,29 @@ function PasswordResetLink() {
   );
 }
 
+function TwoFactorReset() {
+  const { run, note } = useAction();
+  return (
+    <div className="mb-5 space-y-2">
+      <form className="flex flex-wrap items-end gap-2" onSubmit={async (event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        const element = event.currentTarget;
+        const email = String(new FormData(element).get("email"));
+        if (!window.confirm(`Turn off two-factor sign-in for ${email}? Do this only after confirming who is asking.`)) return;
+        if (await run(() => api.post("/auth/admin/mfa-reset", { email }), "Two-factor sign-in turned off for that account.")) {
+          element.reset();
+        }
+      }}>
+        <Field label="Turn off two-factor for an account that lost its phone and codes">
+          <Input name="email" type="email" required className="w-64" placeholder="their@email.com" />
+        </Field>
+        <Button type="submit" variant="danger">Turn off</Button>
+      </form>
+      {note}
+    </div>
+  );
+}
+
 function Platform() {
   const { data, error, reload } = useApi<{ items: TenantRow[] }>("/admin/tenants");
   const { run, note } = useAction();
@@ -469,6 +612,7 @@ function Platform() {
   return (
     <div className="p-4">
       <PasswordResetLink />
+      <TwoFactorReset />
       <p className="mb-3 text-[12px] text-dim">Organizations on this deployment. Plan changes here override billing until the next subscription event.</p>
       {note}
       <table className="w-full min-w-[720px] text-[12.5px]">

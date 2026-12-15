@@ -3,6 +3,7 @@
 import hashlib
 import re
 import secrets
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
 
@@ -98,9 +99,17 @@ def sign_up(session: Session, *, email: str, password: str, display_name: str, o
     return _open_session(session, user, tenant.id)
 
 
-def sign_in(session: Session, *, email: str, password: str) -> str:
-    email = email.strip().lower()
-    user = session.scalar(select(User).where(User.email == email))
+@dataclass(frozen=True)
+class SignInResult:
+    """Either a session token, or, for an account with two-factor sign-in, a challenge for the second step."""
+
+    token: str | None = None
+    challenge: str | None = None
+
+
+def check_password(session: Session, *, email: str, password: str) -> User:
+    """The active account with this email and password. The same error whether the email or the password is wrong."""
+    user = session.scalar(select(User).where(User.email == email.strip().lower()))
     try:
         ok = _hasher.verify(user.password_hash if user else _DUMMY_HASH, password) and user is not None
     except (Argon2Error, InvalidHashError):
@@ -108,13 +117,26 @@ def sign_in(session: Session, *, email: str, password: str) -> str:
     if not ok or not user.is_active:
         # The caller records the denial in its own transaction; this one is rolled back.
         raise Unauthenticated("Email or password is incorrect")
+    if _hasher.check_needs_rehash(user.password_hash):
+        user.password_hash = _hasher.hash(password)
+    return user
+
+
+def complete_sign_in(session: Session, user: User) -> str:
     membership = session.scalar(select(Membership).where(Membership.user_id == user.id).order_by(Membership.created_at))
     if membership is None:
         raise Forbidden("This account does not belong to an organization")
-    if _hasher.check_needs_rehash(user.password_hash):
-        user.password_hash = _hasher.hash(password)
     record_audit(session, action="auth.sign_in", tenant_id=membership.tenant_id, actor_id=user.id)
     return _open_session(session, user, membership.tenant_id)
+
+
+def sign_in(session: Session, *, email: str, password: str) -> SignInResult:
+    from security import mfa  # late import: mfa builds on this module
+
+    user = check_password(session, email=email, password=password)
+    if mfa.enabled(user):
+        return SignInResult(challenge=mfa.issue_challenge(user.id))
+    return SignInResult(token=complete_sign_in(session, user))
 
 
 def sign_out(session: Session, token: str) -> None:
@@ -379,7 +401,9 @@ def create_invite(session: Session, scope: Scope, *, email: str, role: Role) -> 
     return row, token
 
 
-def accept_invite(session: Session, *, token: str, password: str, display_name: str) -> str:
+def accept_invite(session: Session, *, token: str, password: str, display_name: str) -> str | None:
+    """Join the inviting organization. Returns a session token, or None when the existing account uses two-factor
+    sign-in: then the membership is added and the person signs in normally, code included."""
     invite = session.scalar(select(Invite).where(Invite.token_hash == hash_token(token)))
     if invite is None or invite.accepted_at is not None or invite.expires_at <= utcnow():
         raise NotFound("Invitation is invalid or has expired")
@@ -410,6 +434,8 @@ def accept_invite(session: Session, *, token: str, password: str, display_name: 
         object_type="invite",
         object_id=invite.id,
     )
+    if user.totp_enabled_at is not None:
+        return None  # a password alone never opens a session for an account with two-factor sign-in
     return _open_session(session, user, invite.tenant_id)
 
 
