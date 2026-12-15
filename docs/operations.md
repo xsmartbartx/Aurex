@@ -128,6 +128,26 @@ office address and a registration for every place you are registered), give the 
 code and the prices a tax behavior, then set `AUREX_STRIPE_AUTOMATIC_TAX=true`. Checkout then requires a
 billing address, saves it on the customer, accepts business tax ids and adds the tax.
 
+## Two-factor sign-in
+
+Anyone can turn on two-factor sign-in under Settings → Profile. They scan a QR code into an
+authenticator app (TOTP, RFC 6238: 6 digits, 30 seconds) and confirm it with a code. They then get 10
+one-time recovery codes. After the password, sign-in asks for a code from the app or a recovery code:
+`POST /api/v1/auth/login` answers `mfa_required` with a five-minute signed challenge, and
+`POST /api/v1/auth/login/mfa` completes it.
+
+- A code is accepted for its own 30-second step and one step either side, and never twice.
+- Codes are limited to 5 attempts per account per five minutes.
+- An invitation accepted with the password of an account that uses two-factor adds the membership but
+  opens no session: the person signs in with their code.
+- The secret is stored encrypted with a key derived from `AUREX_SECRET_KEY`, and recovery codes only as
+  hashes, so a database copy alone reveals neither. Changing `AUREX_SECRET_KEY` makes stored secrets
+  unreadable: those accounts sign in with a recovery code and set up the app again.
+- An administrator can turn two-factor off for someone who lost both their phone and their codes, under
+  Settings → Platform (`POST /api/v1/auth/admin/mfa-reset`). Confirm who is asking first.
+- The audit trail records `auth.mfa_enabled`, `auth.mfa_passed` (with `app` or `recovery_code`),
+  `auth.mfa_disabled`, `auth.mfa_recovery_codes_renewed` and `platform.mfa_reset`.
+
 ## Data export and account deletion
 
 Settings → Profile → Your data lets anyone download what AUREX stores about them

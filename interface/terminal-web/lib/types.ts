@@ -136,7 +136,7 @@ export type WatchlistItem = {
 export type Watchlist = { id: string; name: string; shared: boolean; owner: boolean; items: WatchlistItem[] };
 
 export type Me = {
-  user: { id: string; email: string; display_name: string; platform_admin: boolean };
+  user: { id: string; email: string; display_name: string; platform_admin: boolean; mfa_enabled: boolean };
   tenant: { id: string; name: string; slug: string; plan: string; plan_name: string; status: string };
   role: string;
   entitlements: string[];
