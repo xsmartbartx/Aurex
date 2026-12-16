@@ -173,8 +173,12 @@ def fetch_fx(config: dict[str, Any], since: date | None) -> Batch:
 def fetch_series(config: dict[str, Any], since: date | None) -> Batch:
     """Configured statistical series. Each entry: flow, key, code, symbol, name, kind, unit, frequency."""
     batch = Batch()
+    loaded = config.get("loaded_series")
     for item in config.get("series", []):
-        start = since or date.fromisoformat(item.get("start", config.get("start", "2000-01-01")))
+        first_load = loaded is not None and item["code"] not in loaded  # a series added to an existing dataset
+        start = (None if first_load else since) or date.fromisoformat(
+            item.get("start", config.get("start", "2000-01-01"))
+        )
         code, symbol = item["code"], item["symbol"]
         kind = item["kind"]
         batch.instruments.append(

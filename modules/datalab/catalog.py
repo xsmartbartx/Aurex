@@ -10,6 +10,10 @@ from sqlalchemy.orm import Session
 
 from modules.datalab.models import Dataset, LicenseRecord
 
+# Config keys that list what a dataset loads. A new release replaces them in existing datasets, so a series
+# added to the catalog is loaded after the next deployment.
+CATALOG_OWNED = ("series", "areas", "indicators", "tenors")
+
 _OPEN = {
     "allow_display": True,
     "allow_export": True,
@@ -127,6 +131,28 @@ _RATES = [
         "percent",
         "B",
     ),
+    *[
+        (
+            "YC",
+            f"B.U2.EUR.4F.G_N_A.SV_C_YM.SR_{tenor}",
+            f"ECB:YC{tenor}",
+            f"EUR{tenor}",
+            f"Euro area AAA government yield, {label} spot",
+            "yield",
+            "percent",
+            "B",
+        )
+        for tenor, label in (
+            ("3M", "3-month"),
+            ("6M", "6-month"),
+            ("1Y", "1-year"),
+            ("3Y", "3-year"),
+            ("5Y", "5-year"),
+            ("7Y", "7-year"),
+            ("20Y", "20-year"),
+            ("30Y", "30-year"),
+        )
+    ],
 ]
 _MACRO = [
     (
@@ -365,5 +391,7 @@ def seed(session: Session) -> None:
             session.add(Dataset(license_id=licenses[license_code].id, **spec))
         else:  # operator changes to enabled, schedule and tracked companies are kept
             row.name, row.description = spec["name"], spec.get("description", "")
-            row.config = {**spec.get("config", {}), **row.config}
+            config = spec.get("config", {})
+            owned = {key: config[key] for key in CATALOG_OWNED if key in config}
+            row.config = {**config, **row.config, **owned}
     session.flush()

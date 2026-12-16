@@ -735,3 +735,92 @@ def calendar(
         end=now + timedelta(days=min(days_ahead, 365)),
         kinds=kinds,
     )
+
+
+# --- Yield curves ---------------------------------------------------------------------------------
+
+CURVES: list[dict[str, Any]] = [
+    {
+        "key": "us",
+        "name": "U.S. Treasury par yield curve",
+        "currency": "USD",
+        "codes": [f"UST:PAR:{t}" for t in ("1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "20Y", "30Y")],
+    },
+    {
+        "key": "ea",
+        "name": "Euro area AAA government spot curve",
+        "currency": "EUR",
+        "codes": [f"ECB:YC{t}" for t in ("3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "20Y", "30Y")],
+    },
+]
+CURVE_COMPARISONS = (("Latest", 0), ("1 month earlier", 30), ("1 year earlier", 365))
+SPREAD_HISTORY_DAYS = 731
+
+
+def _tenor(code: str) -> str:
+    return code.rsplit(":", 1)[-1].removeprefix("YC")
+
+
+def curves(session: Session, scope: Scope, *, on: date | None = None) -> dict[str, Any]:
+    """Yield curves on a day as known at its end, the same curves 1 month and 1 year earlier, and the
+    10-year minus 2-year spread over two years. Days without a value use the last one within 10 days."""
+    today = utcnow().date()
+    day = on or today
+    if day > today:
+        raise ValidationFailure("The date cannot be in the future")
+    as_of = None if day == today else datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=UTC)
+    start = day - timedelta(days=max(SPREAD_HISTORY_DAYS, max(offset for _, offset in CURVE_COMPARISONS)) + 14)
+    out = []
+    for spec in CURVES:
+        history: dict[str, list[tuple[date, float]]] = {}
+        provenance = None
+        for code in spec["codes"]:
+            try:
+                data = access.series_data(session, scope, code, start=start, end=day, as_of=as_of)
+            except AurexError:
+                continue  # not loaded, or not unlocked by the plan
+            history[code] = [(p.t.date(), p.v) for p in data.points]
+            provenance = provenance or data.provenance
+        dates = []
+        for label, offset in CURVE_COMPARISONS:
+            target = day - timedelta(days=offset)
+            values = {code: calc.value_on(points, target) for code, points in history.items()}
+            seen = [found[0] for found in values.values() if found]
+            dates.append({"label": label, "target": target, "date": max(seen) if seen else None, "values": values})
+        points = []
+        for code in spec["codes"]:
+            if code not in history:
+                continue
+            tenor = _tenor(code)
+            points.append(
+                {
+                    "tenor": tenor,
+                    "years": calc.tenor_years(tenor),
+                    "series": code,
+                    "values": [found[1] if (found := d["values"][code]) else None for d in dates],
+                }
+            )
+        long, short = (
+            next((c for c in spec["codes"] if _tenor(c) == "10Y"), ""),
+            next((c for c in spec["codes"] if _tenor(c) == "2Y"), ""),
+        )
+        spread_points = calc.spread(history[long], history[short]) if long in history and short in history else []
+        out.append(
+            {
+                "key": spec["key"],
+                "name": spec["name"],
+                "currency": spec["currency"],
+                "available": bool(points),
+                "dates": [{"label": d["label"], "target": d["target"], "date": d["date"]} for d in dates],
+                "points": points,
+                "spread": {
+                    "label": "10Y minus 2Y",
+                    "unit": "percentage points",
+                    "engine_version": ENGINE_VERSION,
+                    "latest": spread_points[-1][1] if spread_points else None,
+                    "points": [{"t": when, "v": value} for when, value in spread_points],
+                },
+                "provenance": provenance,
+            }
+        )
+    return {"date": day, "as_of": as_of, "curves": out}

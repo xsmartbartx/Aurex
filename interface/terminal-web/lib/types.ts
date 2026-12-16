@@ -232,3 +232,16 @@ export type Workspace = {
   layout: { preset: string; panels: { type: string; config: Record<string, unknown> }[] };
   is_default: boolean;
 };
+
+export type CurvePoint = { tenor: string; years: number; series: string; values: (number | null)[] };
+export type Curve = {
+  key: string;
+  name: string;
+  currency: string;
+  available: boolean;
+  dates: { label: string; target: string; date: string | null }[];
+  points: CurvePoint[];
+  spread: { label: string; unit: string; engine_version: string; latest: number | null; points: { t: string; v: number }[] };
+  provenance: Provenance | null;
+};
+export type Curves = { date: string; as_of: string | null; curves: Curve[] };

@@ -2,7 +2,7 @@
 
 import {
   Bell, BookOpenText, BriefcaseBusiness, CandlestickChart, Database, FlaskConical, LayoutDashboard, LogOut,
-  Network, Search, Settings, SlidersHorizontal,
+  Network, Search, Settings, SlidersHorizontal, Spline,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -18,6 +18,7 @@ const NAV = [
   { href: "/app", label: "Workspace", icon: LayoutDashboard, key: "w" },
   { href: "/app/markets", label: "Markets", icon: CandlestickChart, key: "m" },
   { href: "/app/screener", label: "Screener", icon: SlidersHorizontal, key: "s" },
+  { href: "/app/curves", label: "Curves", icon: Spline, key: "c" },
   { href: "/app/intelligence", label: "Intelligence", icon: BookOpenText, key: "i" },
   { href: "/app/portfolio", label: "Portfolio", icon: BriefcaseBusiness, key: "p" },
   { href: "/app/quant", label: "Quant", icon: FlaskConical, key: "q" },

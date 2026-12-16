@@ -66,6 +66,9 @@ def fetch_yields(config: dict[str, Any], since: date | None) -> Batch:
         )
 
     # The whole history in one request on the first run; afterwards the years the overlap window covers.
+    loaded = config.get("loaded_series")
+    if loaded is not None and not {f"UST:PAR:{t}" for t in tenors.values()} <= loaded:
+        since = None  # a maturity added later loads its full history
     years = ["all"] if since is None else [str(y) for y in range(since.year, datetime.now(UTC).year + 1)]
     for year in years:
         rows = _csv(year)

@@ -18,7 +18,7 @@ the repository root.
 
 ### Markets (`modules/markets`)
 Charts with interval, range and indicator overlays; watchlists with pinning and sharing; alert rules and
-notifications; screener; correlations; calendar; saved workspaces. Every chart carries provenance.
+notifications; screener; yield curves (`GET /markets/curves?date=`: each curve on a day as known at its end, 1 month and 1 year earlier, and the 10-year minus 2-year spread from the financial engine); correlations; calendar; saved workspaces. Every chart carries provenance.
 
 ### Intelligence (`modules/intelligence`)
 Questions are stored as answer records and run by the worker. Six agents with allow-listed tools; the
