@@ -10,7 +10,7 @@ AUREX does not execute trades and does not give investment advice.
 
 | Module | What it does |
 |---|---|
-| Markets | Instrument search, charts with indicators, watchlists with pinning, price alerts, screener, correlations, event calendar, configurable workspaces |
+| Markets | Instrument search, charts with indicators, watchlists with pinning, price alerts, screener, yield curves (U.S. and euro area, any day since 1990, with the 10-year minus 2-year spread), correlations, event calendar, configurable workspaces |
 | Intelligence | Questions answered by six agents (Research, Earnings, Macro, Risk, Data Quality, Thesis Monitor) with cited evidence, claim verification, reproducible answer records, document search and upload, company fundamentals, thesis monitoring |
 | Portfolio | Virtual portfolios, CSV import, time-weighted returns, benchmark comparison, exposures, concentration, limits, stress scenarios |
 | Quant | Point-in-time backtests with mandatory costs and latency, in- and out-of-sample reporting, variant counting, seeded Monte Carlo simulation |
@@ -20,8 +20,9 @@ AUREX does not execute trades and does not give investment advice.
 Platform: organizations with roles, invitations, API keys, append-only audit trail, plans as entitlement
 sets, Stripe subscriptions in cloud mode, row-level security on every tenant table.
 
-Data shipped with the build: ECB exchange rates, key interest rates, yields and macro indicators; ECB
-press feed; SEC EDGAR filings and reported facts (with an operator-supplied contact); a fictional
+Data shipped with the build: ECB exchange rates, key interest rates, the euro area AAA yield curve and
+macro indicators; ECB press feed; Eurostat inflation, unemployment and GDP growth for the euro area, the EU
+and six member states; the U.S. Treasury yield curve; SEC EDGAR filings and reported facts (with an operator-supplied contact); a fictional
 demonstration market for trying every module without a data contract.
 
 ## Quick start (local)

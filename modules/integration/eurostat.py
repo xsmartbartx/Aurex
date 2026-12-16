@@ -98,7 +98,11 @@ def fetch_indicators(config: dict[str, Any], since: date | None) -> Batch:
                     code=code, name=name, kind="macro", unit=item["unit"], frequency=frequency, instrument_symbol=symbol
                 )
             )
-        for row in _rows(item["dataset"], f"{item['dimensions']}.{'+'.join(areas)}", start):
+        codes = {f"ESTAT:{item['code']}:{prefix}" for prefix, _ in areas.values()}
+        loaded = config.get("loaded_series")
+        first_load = loaded is not None and not codes <= loaded  # an indicator or area added later
+        begin = date.fromisoformat(config.get("start", "2000-01-01")) if first_load else start
+        for row in _rows(item["dataset"], f"{item['dimensions']}.{'+'.join(areas)}", begin):
             if row.geo not in areas:
                 raise ValidationFailure(
                     "Eurostat returned an area that was not requested", details={"geo": row.geo[:20]}

@@ -88,25 +88,32 @@ def test_indicators_by_area_with_flags_and_publication_estimates(transport, acco
     assert points(scope, "ESTAT:GDP:EU").points[0].q == "suspect"  # low reliability
 
 
+AREAS = ("EA21", "EU27_2020", "DE", "FR", "IT", "ES", "NL", "PL")
+EVERY_AREA = {  # one older value for every area, so every series has data
+    dataset: rows + [(geo, "2023-Q1" if dataset == "namq_10_gdp" else "2023-01", "1.0", "") for geo in AREAS]
+    for dataset, rows in RECORDED.items()
+}
+
+
 def test_revisions_are_kept_and_later_runs_fetch_a_window(transport, account):
-    transport(recorded())
+    transport(recorded(EVERY_AREA))
     run_dataset("eurostat-macro")
     seen: list[httpx.Request] = []
-    transport(recorded(seen=seen))
+    transport(recorded(EVERY_AREA, seen=seen))
     assert run_dataset("eurostat-macro").stored["observations"] == 0  # nothing new
 
     with system_session() as session:
         latest = session.scalar(select(Dataset.latest_ref_time).where(Dataset.code == "eurostat-macro"))
     assert seen[0].url.params["startPeriod"] == (latest - timedelta(days=800)).date().isoformat()
 
-    revised = [("PL", "2024-01", "3.9", ""), ("PL", "2024-02", "2.9", "")]
-    transport(recorded({"prc_hicp_minr": revised}))
+    revised = [row for row in EVERY_AREA["prc_hicp_minr"] if row[:2] != ("PL", "2024-02")]
+    transport(recorded({**EVERY_AREA, "prc_hicp_minr": [*revised, ("PL", "2024-02", "2.9", "")]}))
     assert run_dataset("eurostat-macro").stored["observations"] == 1
     scope = account.scope()
     now = points(scope, "ESTAT:HICP:PL").points
     before = points(scope, "ESTAT:HICP:PL", as_of=datetime.now(UTC) - timedelta(minutes=5)).points
-    assert [(p.v, p.version, p.q) for p in now] == [(3.9, 1, "validated"), (2.9, 2, "validated")]
-    assert [p.v for p in before] == [3.9, 2.8]  # what was known before the revision
+    assert [(p.v, p.version, p.q) for p in now][-2:] == [(3.9, 1, "validated"), (2.9, 2, "validated")]
+    assert [p.v for p in before][-2:] == [3.9, 2.8]  # what was known before the revision
 
 
 def test_unexpected_responses_fail_the_run(transport):

@@ -242,3 +242,29 @@ def indicator(kind: str, values: Sequence[float], window: int) -> dict[str, list
         return {"value": rsi(values, window)}
     upper, lower = bollinger(values, window)
     return {"upper": upper, "lower": lower, "middle": sma(values, window)}
+
+
+def tenor_years(tenor: str) -> float:
+    """Maturity of a tenor code in years: ``3M`` is 0.25, ``10Y`` is 10."""
+    unit, count = tenor[-1:].upper(), tenor[:-1]
+    if unit not in ("M", "Y") or not count.isdigit() or int(count) == 0:
+        raise ValidationFailure("Unrecognized tenor", details={"tenor": tenor[:8]})
+    return int(count) / 12 if unit == "M" else float(int(count))
+
+
+def value_on(points: Sequence[tuple[date, float]], day: date, *, tolerance_days: int = 10) -> tuple[date, float] | None:
+    """The last value on or before ``day`` (points sorted by date), if it is at most ``tolerance_days`` old."""
+    found = None
+    for when, value in points:
+        if when > day:
+            break
+        found = (when, value)
+    if found is None or (day - found[0]).days > tolerance_days:
+        return None
+    return found
+
+
+def spread(long: Sequence[tuple[date, float]], short: Sequence[tuple[date, float]]) -> list[tuple[date, float]]:
+    """Difference of two yields on the days both are published, in percentage points (long minus short)."""
+    other = dict(short)
+    return [(when, round(value - other[when], 6)) for when, value in long if when in other]

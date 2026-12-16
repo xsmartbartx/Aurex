@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 
 import httpx
+import pytest
 from sqlalchemy import select
 
 from core.db import system_session
@@ -10,13 +11,19 @@ from modules.datalab import access
 from modules.datalab.ingestion import run_dataset
 from modules.datalab.models import Instrument, Series
 
-# Columns vary by year: this sample has no 20-year column and an unconfigured 4-month one.
+# Columns are read by name: this sample has an unconfigured 4-month column, in the middle.
 RECORDED = (
-    'Date,"1 Mo","3 Mo","4 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","30 Yr"\n'
-    "03/04/2024,5.53,5.47,5.40,5.35,5.03,4.60,4.39,4.18,4.18,4.18,4.31\n"
-    "03/01/2024,5.53,5.46,5.39,5.33,5.02,4.53,4.31,4.12,4.13,4.13,4.27\n"
-    "02/29/2024,,5.45,5.38,5.32,5.00,4.64,4.42,4.24,4.25,4.25,4.38\n"
+    'Date,"1 Mo","3 Mo","4 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","20 Yr","30 Yr"\n'
+    "03/04/2024,5.53,5.47,5.40,5.35,5.03,4.60,4.39,4.18,4.18,4.18,4.50,4.31\n"
+    "03/01/2024,5.53,5.46,5.39,5.33,5.02,4.53,4.31,4.12,4.13,4.13,4.46,4.27\n"
+    "02/29/2024,,5.45,5.38,5.32,5.00,4.64,4.42,4.24,4.25,4.25,4.58,4.38\n"
 )
+WITHOUT_20Y = 'Date,"10 Yr"\n03/04/2024,4.18\n'
+
+
+@pytest.fixture(autouse=True)
+def _fresh(empty_dataset):
+    empty_dataset("us-treasury-yields")
 
 
 def serve(body: str, seen: list[httpx.Request] | None = None):
@@ -32,8 +39,8 @@ def test_yield_curve_by_column_name_with_publication_time(transport, account):
     seen: list[httpx.Request] = []
     transport(serve(RECORDED, seen))
     run = run_dataset("us-treasury-yields")
-    # 10 configured columns present on 3 days, one empty 1-month cell; the 4-month column is not configured.
-    assert run.status == "success" and run.stored["observations"] == 29 and run.stored["series"] == 11
+    # 11 configured columns on 3 days, one empty 1-month cell; the 4-month column is not configured.
+    assert run.status == "success" and run.stored["observations"] == 32 and run.stored["series"] == 11
     assert len(seen) == 1 and seen[0].url.path.endswith("/all/all")
     assert seen[0].url.params["field_tdr_date_value"] == "all" and seen[0].url.params["_format"] == "csv"
 
@@ -52,7 +59,7 @@ def test_yield_curve_by_column_name_with_publication_time(transport, account):
     ]
     assert ten.points[0].known_at == datetime(2024, 2, 29, 23, 0, tzinfo=UTC)  # after the 6 p.m. ET release
     assert [p.t.date().isoformat() for p in one.points] == ["2024-03-01", "2024-03-04"]  # empty cell skipped
-    assert twenty.points == []  # not published in the sample
+    assert [p.v for p in twenty.points] == [4.58, 4.46, 4.5]
     assert ten.series.name == "U.S. Treasury par yield, 10-year" and ten.series.unit == "percent"
     assert "U.S. Department of the Treasury" in ten.provenance.attribution
     assert ten.provenance.freshness_class == "end_of_day"
@@ -68,7 +75,7 @@ def test_later_runs_fetch_recent_years_and_keep_revisions(transport, account):
     years = [r.url.path.rsplit("/", 2)[-2] for r in seen]
     assert years == [str(y) for y in range(2024, datetime.now(UTC).year + 1)]
 
-    transport(serve(RECORDED.replace("4.18,4.31", "4.19,4.31")))  # the 10-year on 03/04 revised
+    transport(serve(RECORDED.replace("4.18,4.50,4.31", "4.19,4.50,4.31")))  # the 10-year on 03/04 revised
     assert run_dataset("us-treasury-yields").stored["observations"] == 1
     scope = account.scope()
     with system_session() as session:
@@ -78,6 +85,15 @@ def test_later_runs_fetch_recent_years_and_keep_revisions(transport, account):
         ).points
     assert [(p.v, p.version) for p in now][-1] == (4.19, 2)
     assert before[-1].v == 4.18
+
+
+def test_a_maturity_without_data_is_read_from_the_start(transport):
+    transport(serve(WITHOUT_20Y))
+    run_dataset("us-treasury-yields")
+    seen: list[httpx.Request] = []
+    transport(serve(WITHOUT_20Y, seen))
+    run_dataset("us-treasury-yields")
+    assert [r.url.path.rsplit("/", 2)[-2] for r in seen] == ["all"]  # the 20-year has no data yet
 
 
 def test_unexpected_responses_fail_the_run(transport):

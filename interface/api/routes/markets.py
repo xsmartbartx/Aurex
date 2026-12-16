@@ -2,6 +2,7 @@
 
 import csv
 import io
+from datetime import date as date_type
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any
@@ -81,6 +82,11 @@ def list_series(
     q: Annotated[str, Query(max_length=80)] = "",
 ) -> dict:
     return {"items": access.find_series(db, scope, kinds=kind, query=clean_text(q, max_len=80))}
+
+
+@router.get("/curves")
+def curves(scope: ScopeDep, db: DbDep, date: date_type | None = None) -> dict:
+    return service.curves(db, scope, on=date)
 
 
 @router.get("/series/{ref}/chart")

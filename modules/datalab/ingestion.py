@@ -88,6 +88,11 @@ def run_dataset(
         since = None
         if dataset.connector not in FULL_REFRESH and dataset.latest_ref_time is not None:
             since = (dataset.latest_ref_time - timedelta(days=int(config.get("overlap_days", 14)))).date()
+        config["loaded_series"] = set(
+            session.scalars(
+                select(Series.code).where(Series.dataset_id == dataset_id, Series.latest_ref_time.is_not(None))
+            )
+        )
         if dataset.connector == "sec_company":
             known = session.scalars(
                 select(Document.key).where(Document.dataset_id == dataset_id, Document.passage_count > 1)
