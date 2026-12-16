@@ -4,7 +4,8 @@ import { NexoraFooter, ProductBar } from "./nexora-chrome";
 
 export function SiteFooter() {
   return (
-    <footer className="border-t border-line">
+    // A named region, not a <footer>: the NEXORA footer after it is the page's one contentinfo.
+    <section aria-label="About AUREX" className="border-t border-line">
       <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 text-[12.5px] text-dim md:grid-cols-4">
         <div className="md:col-span-2">
           <div className="mb-2 flex items-center gap-2">
@@ -29,7 +30,7 @@ export function SiteFooter() {
           <Link href="/legal/ai" className="block hover:text-fg">AI and data sources</Link>
         </div>
       </div>
-    </footer>
+    </section>
   );
 }
 
