@@ -4,6 +4,7 @@ name: aurex
 
 services:
   db:
+    mem_limit: 512m
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: ${AUREX_DB_USER:-aurex}
@@ -34,6 +35,7 @@ services:
     profiles: [app]
 
   api:
+    mem_limit: 448m
     image: aurex:local
     command: ["uvicorn", "interface.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
     env_file: [{ path: .env, required: false }]
@@ -51,6 +53,7 @@ services:
     profiles: [app]
 
   worker:
+    mem_limit: 1g
     image: aurex:local
     command: ["python", "-m", "pipelines.worker"]
     env_file: [{ path: .env, required: false }]
@@ -61,6 +64,7 @@ services:
     profiles: [app]
 
   web:
+    mem_limit: 256m
     build:
       context: interface/terminal-web
       args:
