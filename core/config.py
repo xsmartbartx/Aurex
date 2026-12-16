@@ -53,6 +53,7 @@ class Settings(BaseSettings):
         default_factory=lambda: [
             "data-api.ecb.europa.eu",
             "www.ecb.europa.eu",
+            "ec.europa.eu",
             "data.sec.gov",
             "www.sec.gov",
             "api.anthropic.com",

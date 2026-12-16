@@ -57,7 +57,7 @@ def _after_run(result: RunResult) -> dict[str, Any]:
 
 
 AFTER_RUN_HOOKS: list[Callable[[RunResult], None]] = []
-GRAPH_SOURCES = {"demo", "ecb-rates", "ecb-fx", "ecb-macro"}
+GRAPH_SOURCES = {"demo", "ecb-rates", "ecb-fx", "ecb-macro", "eurostat-macro"}
 
 
 def ingest_dataset(payload: dict[str, Any]) -> dict[str, Any]:
