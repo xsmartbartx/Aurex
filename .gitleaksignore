@@ -1,0 +1,3 @@
+# False positives, one exact finding each (commit:file:rule:line). Never ignore a whole rule or file.
+# Eurostat SDMX key parts ("Q.CLV_PCH_SM.SCA.B1GQ") in a field then named "key"; renamed in faff2a1.
+392e402bcccf4a78c31908a2b3feb60eb34de505:modules/datalab/catalog.py:generic-api-key:178
