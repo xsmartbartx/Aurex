@@ -54,6 +54,7 @@ class Settings(BaseSettings):
             "data-api.ecb.europa.eu",
             "www.ecb.europa.eu",
             "ec.europa.eu",
+            "home.treasury.gov",
             "data.sec.gov",
             "www.sec.gov",
             "api.anthropic.com",
