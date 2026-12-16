@@ -71,7 +71,7 @@ def fetch_indicators(config: dict[str, Any], since: date | None) -> Batch:
     """Configured indicators for configured areas, one request per indicator.
 
     Config: ``areas`` maps a Eurostat geo code to ``[symbol prefix, name]``; each of ``indicators`` has dataset,
-    key (the dimensions before geo), code, symbol, name, unit and frequency. ``{area}`` in a name is replaced.
+    dimensions (the key parts before geo), code, symbol, name, unit and frequency. ``{area}`` in a name is replaced.
     """
     areas: dict[str, list[str]] = config["areas"]
     start = since or date.fromisoformat(config.get("start", "2000-01-01"))
@@ -90,7 +90,7 @@ def fetch_indicators(config: dict[str, Any], since: date | None) -> Batch:
                     name=name,
                     type=InstrumentType.MACRO,
                     venue="Eurostat",
-                    external_ids={"eurostat": f"{item['dataset']}/{item['key']}.{geo}"},
+                    external_ids={"eurostat": f"{item['dataset']}/{item['dimensions']}.{geo}"},
                 )
             )
             batch.series.append(
@@ -98,7 +98,7 @@ def fetch_indicators(config: dict[str, Any], since: date | None) -> Batch:
                     code=code, name=name, kind="macro", unit=item["unit"], frequency=frequency, instrument_symbol=symbol
                 )
             )
-        for row in _rows(item["dataset"], f"{item['key']}.{'+'.join(areas)}", start):
+        for row in _rows(item["dataset"], f"{item['dimensions']}.{'+'.join(areas)}", start):
             if row.geo not in areas:
                 raise ValidationFailure(
                     "Eurostat returned an area that was not requested", details={"geo": row.geo[:20]}

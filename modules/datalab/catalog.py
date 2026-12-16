@@ -157,7 +157,7 @@ _EUROSTAT_AREAS = {
 _EUROSTAT_INDICATORS = [
     {
         "dataset": "prc_hicp_minr",
-        "key": "M.RCH_A.TOTAL",
+        "dimensions": "M.RCH_A.TOTAL",
         "code": "HICP",
         "symbol": "HICP",
         "name": "{area} HICP inflation, annual rate",
@@ -166,7 +166,7 @@ _EUROSTAT_INDICATORS = [
     },
     {
         "dataset": "une_rt_m",
-        "key": "M.SA.TOTAL.PC_ACT.T",
+        "dimensions": "M.SA.TOTAL.PC_ACT.T",
         "code": "UNEMP",
         "symbol": "UNEMP",
         "name": "{area} unemployment rate, seasonally adjusted",
@@ -175,7 +175,7 @@ _EUROSTAT_INDICATORS = [
     },
     {
         "dataset": "namq_10_gdp",
-        "key": "Q.CLV_PCH_SM.SCA.B1GQ",
+        "dimensions": "Q.CLV_PCH_SM.SCA.B1GQ",
         "code": "GDP",
         "symbol": "GDP",
         "name": "{area} real GDP, annual growth",
