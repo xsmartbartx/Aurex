@@ -44,7 +44,12 @@ NODES: list[dict[str, Any]] = [
         "name": "Euro area 10-year government yield",
         "series": "ECB:YC10Y",
     },
-    {"key": "indicator:hicp", "kind": "indicator", "name": "Euro area inflation (HICP)", "series": "ECB:HICP_YOY"},
+    {
+        "key": "indicator:hicp",
+        "kind": "indicator",
+        "name": "Euro area inflation (HICP)",
+        "series": ("ESTAT:HICP:EA", "ECB:HICP_YOY"),  # the ECB ICP dataset ends in 2025-12
+    },
     {"key": "indicator:gdp", "kind": "indicator", "name": "Euro area real GDP growth", "series": "ECB:GDP_YOY"},
     {
         "key": "currency:eurusd",
@@ -260,12 +265,14 @@ def refresh(session: Session) -> int:
     scope = _system_scope()
     ids = {row.key: row.id for row in session.scalars(select(GraphNode).where(GraphNode.tenant_id.is_(None)))}
     for spec in NODES:
-        if spec.get("series"):
+        codes = spec.get("series") or ()
+        for code in (codes,) if isinstance(codes, str) else codes:  # the first one that is loaded
             try:
-                series, _ = access.series_meta(session, scope, spec["series"])
-                session.get(GraphNode, ids[spec["key"]]).series_id = series.id
+                series, _ = access.series_meta(session, scope, code)
             except AurexError:
                 continue
+            session.get(GraphNode, ids[spec["key"]]).series_id = series.id
+            break
     created = 0
     index_series = None
     try:

@@ -42,6 +42,16 @@ LICENSES: list[dict[str, Any]] = [
         **_OPEN,
     },
     {
+        "code": "eurostat",
+        "provider": "Eurostat",
+        "data_class": "public",
+        "terms_url": "https://ec.europa.eu/eurostat/about-us/policies/copyright",
+        "attribution": "Source: Eurostat. Statistics are shown unmodified; derived values are AUREX calculations.",
+        "notes": "Free reuse for commercial and non-commercial purposes with citation (Commission Decision "
+        "2011/833/EU, CC BY 4.0). Figures are revised.",
+        **_OPEN,
+    },
+    {
         "code": "sec-edgar",
         "provider": "U.S. Securities and Exchange Commission",
         "data_class": "public",
@@ -132,6 +142,48 @@ _MACRO = [
     ),
 ]
 
+# Eurostat areas: geo code -> symbol prefix and name. The euro area is EA21 (Bulgaria joined on 2026-01-01);
+# Eurostat back-calculates it for the whole history.
+_EUROSTAT_AREAS = {
+    "EA21": ["EA", "Euro area"],
+    "EU27_2020": ["EU", "European Union"],
+    "DE": ["DE", "Germany"],
+    "FR": ["FR", "France"],
+    "IT": ["IT", "Italy"],
+    "ES": ["ES", "Spain"],
+    "NL": ["NL", "Netherlands"],
+    "PL": ["PL", "Poland"],
+}
+_EUROSTAT_INDICATORS = [
+    {
+        "dataset": "prc_hicp_minr",
+        "dimensions": "M.RCH_A.TOTAL",
+        "code": "HICP",
+        "symbol": "HICP",
+        "name": "{area} HICP inflation, annual rate",
+        "unit": "percent",
+        "frequency": "M",
+    },
+    {
+        "dataset": "une_rt_m",
+        "dimensions": "M.SA.TOTAL.PC_ACT.T",
+        "code": "UNEMP",
+        "symbol": "UNEMP",
+        "name": "{area} unemployment rate, seasonally adjusted",
+        "unit": "percent",
+        "frequency": "M",
+    },
+    {
+        "dataset": "namq_10_gdp",
+        "dimensions": "Q.CLV_PCH_SM.SCA.B1GQ",
+        "code": "GDP",
+        "symbol": "GDP",
+        "name": "{area} real GDP, annual growth",
+        "unit": "percent",
+        "frequency": "Q",
+    },
+]
+
 
 def _series(rows: list[tuple]) -> list[dict[str, str]]:
     keys = ("flow", "key", "code", "symbol", "name", "kind", "unit", "frequency")
@@ -186,6 +238,24 @@ DATASETS: list[dict[str, Any]] = [
         "stale_after_minutes": 60 * 24 * 14,
         "config": {"start": "2000-01-01", "overlap_days": 800, "series": _series(_MACRO)},
         "description": "Quarterly and monthly indicators. Figures are revised; every revision is kept.",
+    },
+    {
+        "code": "eurostat-macro",
+        "name": "European macroeconomic indicators",
+        "provider": "Eurostat",
+        "connector": "eurostat",
+        "license": "eurostat",
+        "freshness_class": "historical",
+        "interval_minutes": 1440,
+        "stale_after_minutes": 60 * 24 * 21,
+        "config": {
+            "start": "2000-01-01",
+            "overlap_days": 800,
+            "areas": _EUROSTAT_AREAS,
+            "indicators": _EUROSTAT_INDICATORS,
+        },
+        "description": "Inflation, unemployment and real GDP growth for the euro area, the EU and its six largest "
+        "economies including Poland. Figures are revised; every revision is kept.",
     },
     {
         "code": "ecb-press",
