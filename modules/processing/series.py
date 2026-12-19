@@ -264,7 +264,7 @@ def value_on(points: Sequence[tuple[date, float]], day: date, *, tolerance_days:
     return found
 
 
-def spread(long: Sequence[tuple[date, float]], short: Sequence[tuple[date, float]]) -> list[tuple[date, float]]:
+def spread(long: Sequence[tuple[date, Any]], short: Sequence[tuple[date, Any]]) -> list[tuple[date, Any]]:
     """Difference of two yields on the days both are published, in percentage points (long minus short)."""
     other = dict(short)
     return [(when, round(value - other[when], 6)) for when, value in long if when in other]

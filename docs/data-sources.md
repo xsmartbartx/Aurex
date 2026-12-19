@@ -11,6 +11,7 @@ License register) is the source of truth the system enforces.
 | `ecb-macro` | European Central Bank | Real GDP growth; HICP inflation (ICP dataset ends 2025-12) | historical | public | all, with attribution |
 | `eurostat-macro` | Eurostat | HICP inflation, unemployment rate and real GDP growth for the euro area (EA21), the EU and Germany, France, Italy, Spain, the Netherlands and Poland, since 2000 | historical | public | all, with attribution |
 | `us-treasury-yields` | U.S. Department of the Treasury | Daily par yields, 1 month to 30 years (11 maturities), since 1990 | end of day | public | all, with attribution |
+| `curve-spreads` | AUREX calculation | 10Y-2Y and 10Y-3M U.S. Treasury spreads, 10Y-2Y euro area AAA spread, recomputed after each yield import | end of day | public | all, with attribution |
 | `ecb-press` | European Central Bank | Titles and links of press releases, speeches and interviews | delayed | public | titles and links only |
 | `sec-index` | U.S. SEC (EDGAR) | Companies with tickers | historical | public | all |
 | `sec-companies` | U.S. SEC (EDGAR) | Filings (10-K, 10-Q, 8-K, 20-F) and XBRL facts for tracked companies | delayed | public | all |
@@ -25,6 +26,8 @@ License register) is the source of truth the system enforces.
   estimate (`e`, `p`, `s`) are stored as `estimated`, and low reliability (`u`) as `suspect`.
 - **U.S. Treasury:** a work of the U.S. Government, in the public domain; the source is cited. Maturities
   appear only for the years they were issued (no 20-year in 1987-1993, no 30-year in 2002-2006).
+- **AUREX calculations** (`curve-spreads`): differences of two stored yields on days both exist, labeled as
+  AUREX calculations that cite the Treasury and the ECB. A spread is known once both of its yields are known.
 - **SEC:** at most 10 requests per second (the connector paces at 4); automated clients send a
   User-Agent naming the operator and a contact (`AUREX_SEC_USER_AGENT`). Without it the SEC datasets
   stay "not configured" and make no requests.

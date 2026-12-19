@@ -51,6 +51,15 @@ export function InstrumentHeader({ detail }: { detail: InstrumentDetail }) {
   );
 }
 
+/** Rates, yields and spreads are levels: a percentage return on them means nothing (a spread can cross zero). */
+const LEVEL_KINDS = new Set(["rate", "yield"]);
+const levelDelta = (first?: number | null, last?: number | null) =>
+  first === null || first === undefined || last === null || last === undefined ? null : last - first;
+const levelChangeBp = (first?: number | null, last?: number | null) => {
+  const delta = levelDelta(first, last);
+  return delta === null ? fmtSigned(null) : `${fmtSigned(delta * 100, 0)} bp`;
+};
+
 /** Chart with interval, range and indicator controls. Every figure below it comes from the engine. */
 export function ChartView({ symbol, compact = false }: { symbol: string; compact?: boolean }) {
   const { can } = useSession();
@@ -126,7 +135,16 @@ export function ChartView({ symbol, compact = false }: { symbol: string; compact
           </div>
           {data && (
             <div className="shrink-0 border-t border-line">
-              {!compact && (
+              {!compact && LEVEL_KINDS.has(data.series.kind) && (
+                <div className="grid grid-cols-3 gap-x-4 gap-y-2 px-4 py-2.5 sm:grid-cols-6">
+                  <Stat label={`Change ${data.range}`} value={levelChangeBp(data.summary.first, data.summary.last)}
+                        className={tone(levelDelta(data.summary.first, data.summary.last))}
+                        title="Change in the level over the visible range, in basis points" />
+                  <Stat label="High" value={fmtPrice(data.summary.high)} />
+                  <Stat label="Low" value={fmtPrice(data.summary.low)} />
+                </div>
+              )}
+              {!compact && !LEVEL_KINDS.has(data.series.kind) && (
                 <div className="grid grid-cols-3 gap-x-4 gap-y-2 px-4 py-2.5 sm:grid-cols-6">
                   <Stat label={`Return ${data.range}`} value={fmtRatioPct(data.summary.total_return)}
                         className={tone(data.summary.total_return)} />
@@ -302,7 +320,8 @@ type Alert = {
 };
 
 const CONDITION_LABEL: Record<string, string> = {
-  above: "rises above", below: "falls below", change_pct_above: "gains more than (%)",
+  above: "is above", below: "is below", crosses_above: "crosses above (once)", crosses_below: "crosses below (once)",
+  change_pct_above: "gains more than (%)",
   change_pct_below: "loses more than (%)",
 };
 

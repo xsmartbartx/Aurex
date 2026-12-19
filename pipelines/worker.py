@@ -53,10 +53,13 @@ def _after_run(result: RunResult) -> dict[str, Any]:
                 graph_seed.refresh(session)
         for hook in AFTER_RUN_HOOKS:
             hook(result)
+        if result.status == "success" and (child := DERIVED_FROM.get(result.dataset)):
+            _after_run(run_dataset(child, trigger="derived", screen=_screen))
     return {"status": result.status, "stored": result.stored, "error_code": result.error_code, "alerts_fired": fired}
 
 
 AFTER_RUN_HOOKS: list[Callable[[RunResult], None]] = []
+DERIVED_FROM = {"us-treasury-yields": "curve-spreads", "ecb-rates": "curve-spreads"}
 GRAPH_SOURCES = {"demo", "ecb-rates", "ecb-fx", "ecb-macro", "eurostat-macro"}
 
 

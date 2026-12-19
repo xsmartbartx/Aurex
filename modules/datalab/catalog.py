@@ -12,7 +12,7 @@ from modules.datalab.models import Dataset, LicenseRecord
 
 # Config keys that list what a dataset loads. A new release replaces them in existing datasets, so a series
 # added to the catalog is loaded after the next deployment.
-CATALOG_OWNED = ("series", "areas", "indicators", "tenors")
+CATALOG_OWNED = ("series", "areas", "indicators", "tenors", "spreads")
 
 _OPEN = {
     "allow_display": True,
@@ -62,6 +62,16 @@ LICENSES: list[dict[str, Any]] = [
         "terms_url": "https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics",
         "attribution": "Source: U.S. Department of the Treasury, daily Treasury par yield curve rates.",
         "notes": "A work of the U.S. Government, in the public domain (17 U.S.C. 105). Rates are shown unmodified.",
+        **_OPEN,
+    },
+    {
+        "code": "aurex-calculated",
+        "provider": "AUREX",
+        "data_class": "public",
+        "attribution": "AUREX calculation from public data: U.S. Department of the Treasury and European Central "
+        "Bank yields.",
+        "notes": "Derived from public-domain and freely reusable statistics; the inputs' attribution travels with "
+        "the series.",
         **_OPEN,
     },
     {
@@ -300,6 +310,47 @@ DATASETS: list[dict[str, Any]] = [
             },
         },
         "description": "Daily par yields of U.S. Treasury securities from 1 month to 30 years, since 1990.",
+    },
+    {
+        "code": "curve-spreads",
+        "name": "Yield curve spreads",
+        "provider": "AUREX",
+        "connector": "curve_spreads",
+        "license": "aurex-calculated",
+        "freshness_class": "end_of_day",
+        "interval_minutes": 720,
+        "stale_after_minutes": 7200,
+        "config": {
+            "overlap_days": 14,
+            "spreads": [
+                {
+                    "code": "SPREAD:UST:10Y2Y",
+                    "symbol": "UST10Y2Y",
+                    "name": "U.S. Treasury 10-year minus 2-year spread",
+                    "currency": "USD",
+                    "long": "UST:PAR:10Y",
+                    "short": "UST:PAR:2Y",
+                },
+                {
+                    "code": "SPREAD:UST:10Y3M",
+                    "symbol": "UST10Y3M",
+                    "name": "U.S. Treasury 10-year minus 3-month spread",
+                    "currency": "USD",
+                    "long": "UST:PAR:10Y",
+                    "short": "UST:PAR:3M",
+                },
+                {
+                    "code": "SPREAD:EA:10Y2Y",
+                    "symbol": "EUR10Y2Y",
+                    "name": "Euro area AAA 10-year minus 2-year spread",
+                    "currency": "EUR",
+                    "long": "ECB:YC10Y",
+                    "short": "ECB:YC2Y",
+                },
+            ],
+        },
+        "description": "10-year minus 2-year and 10-year minus 3-month spreads of the U.S. Treasury and euro area "
+        "curves, calculated by AUREX after each import of their yields. A negative spread is an inverted curve.",
     },
     {
         "code": "eurostat-macro",

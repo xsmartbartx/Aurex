@@ -10,7 +10,7 @@ AUREX does not execute trades and does not give investment advice.
 
 | Module | What it does |
 |---|---|
-| Markets | Instrument search, charts with indicators, watchlists with pinning, price alerts, screener, yield curves (U.S. and euro area, any day since 1990, with the 10-year minus 2-year spread), correlations, event calendar, configurable workspaces |
+| Markets | Instrument search, charts with indicators, watchlists with pinning, price alerts (including crossings), screener, yield curves (U.S. and euro area, any day since 1990, with the 10-year minus 2-year spread and one-click inversion alerts), correlations, event calendar, configurable workspaces |
 | Intelligence | Questions answered by six agents (Research, Earnings, Macro, Risk, Data Quality, Thesis Monitor) with cited evidence, claim verification, reproducible answer records, document search and upload, company fundamentals, thesis monitoring |
 | Portfolio | Virtual portfolios, CSV import, time-weighted returns, benchmark comparison, exposures, concentration, limits, stress scenarios |
 | Quant | Point-in-time backtests with mandatory costs and latency, in- and out-of-sample reporting, variant counting, seeded Monte Carlo simulation |
