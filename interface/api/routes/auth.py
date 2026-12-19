@@ -292,7 +292,7 @@ def me(scope: ScopeDep) -> dict:
             "id": user.id,
             "email": user.email,
             "display_name": user.display_name,
-            "platform_admin": user.is_platform_admin,
+            "platform_admin": auth.has_platform_rights(user),
             "mfa_enabled": mfa.enabled(user),
         },
         "tenant": {

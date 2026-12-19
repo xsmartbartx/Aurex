@@ -1,10 +1,10 @@
 """Subscriptions: plans are sold through Stripe in cloud mode; entitlements follow the subscription state."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
@@ -12,7 +12,7 @@ from core.errors import Forbidden, NotFound, ValidationFailure
 from core.types import Role, Scope
 from modules.integration import payments
 from modules.logging import record_audit
-from security.models import BillingEvent, Membership, Tenant, User
+from security.models import ApiKey, BillingEvent, Membership, Tenant, UsageCounter, User
 from security.plans import PLANS, get_plan
 
 ACTIVE = {"active", "trialing"}
@@ -178,7 +178,69 @@ def list_tenants(session: Session, scope: Scope) -> list[dict[str, Any]]:
                 "subscription": bool(tenant.stripe_subscription_id),
             }
         )
+    record_audit(
+        session,
+        action="platform.tenants_viewed",
+        tenant_id=scope.tenant_id,
+        actor_id=scope.user_id,
+        object_type="tenant",
+    )
     return out
+
+
+def tenant_detail(session: Session, scope: Scope, tenant_id: UUID) -> dict[str, Any]:
+    """One organization as the platform administrator sees it: read-only, no secrets, and recorded in the audit trail
+    of that organization (so its own admins can see the visit)."""
+    if not scope.platform_admin:
+        raise Forbidden("Restricted to the deployment administrator")
+    tenant = session.get(Tenant, tenant_id)
+    if tenant is None:
+        raise NotFound("Organization not found")
+    members = session.execute(
+        select(User, Membership.role)
+        .join(Membership, Membership.user_id == User.id)
+        .where(Membership.tenant_id == tenant.id)
+        .order_by(Membership.created_at)
+    ).all()
+    keys = session.scalars(select(ApiKey).where(ApiKey.tenant_id == tenant.id).order_by(ApiKey.created_at.desc())).all()
+    usage = session.execute(
+        select(UsageCounter.metric, func.sum(UsageCounter.count))
+        .where(UsageCounter.tenant_id == tenant.id, UsageCounter.day >= datetime.now(UTC).date() - timedelta(days=29))
+        .group_by(UsageCounter.metric)
+    ).all()
+    record_audit(
+        session,
+        action="platform.tenant_viewed",
+        tenant_id=tenant.id,
+        actor_id=scope.user_id,
+        object_type="tenant",
+        object_id=tenant.id,
+    )
+    return {
+        "id": tenant.id,
+        "name": tenant.name,
+        "slug": tenant.slug,
+        "plan": tenant.plan,
+        "status": tenant.status,
+        "created_at": tenant.created_at,
+        "subscription": bool(tenant.stripe_subscription_id),
+        "members": [
+            {
+                "email": user.email,
+                "display_name": user.display_name,
+                "role": role,
+                "active": user.is_active,
+                "mfa": user.totp_enabled_at is not None,
+                "last_login_at": user.last_login_at,
+            }
+            for user, role in members
+        ],
+        "api_keys": [
+            {"name": k.name, "prefix": k.prefix, "last_used_at": k.last_used_at, "revoked": k.revoked_at is not None}
+            for k in keys
+        ],
+        "usage_30d": {metric: int(total or 0) for metric, total in usage},
+    }
 
 
 def set_tenant(session: Session, scope: Scope, tenant_id: UUID, *, plan: str | None, status: str | None) -> None:

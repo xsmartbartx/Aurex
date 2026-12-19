@@ -69,6 +69,12 @@ def tenants(scope: AdminDep) -> dict:
         return {"items": billing.list_tenants(session, scope)}
 
 
+@router.get("/admin/tenants/{tenant_id}")
+def tenant(tenant_id: UUID, scope: AdminDep) -> dict:
+    with system_session() as session:
+        return billing.tenant_detail(session, scope, tenant_id)
+
+
 @router.patch("/admin/tenants/{tenant_id}")
 def update_tenant(tenant_id: UUID, body: TenantUpdate, scope: AdminDep) -> dict:
     with system_session() as session:

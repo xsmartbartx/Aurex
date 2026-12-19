@@ -254,6 +254,11 @@ def change_password(session: Session, scope: Scope, *, current: str, new: str) -
     record_audit(session, action="auth.password_changed", tenant_id=scope.tenant_id, actor_id=user.id)
 
 
+def has_platform_rights(user: User) -> bool:
+    """Platform administrator, and (when AUREX_OWNER_USER_IDS is set) one of the pinned accounts."""
+    return user.is_platform_admin and get_settings().owner_pin_allows(user.id)
+
+
 def _build_scope(session: Session, user: User, tenant_id: UUID, *, via_api_key: bool = False) -> Scope:
     row = session.execute(
         select(Membership.role, Tenant.plan, Tenant.status)
@@ -272,7 +277,7 @@ def _build_scope(session: Session, user: User, tenant_id: UUID, *, via_api_key: 
         plan=plan.code,
         entitlements=plan.entitlements,
         limits=dict(plan.limits),
-        platform_admin=user.is_platform_admin,
+        platform_admin=has_platform_rights(user),
         via_api_key=via_api_key,
     )
 

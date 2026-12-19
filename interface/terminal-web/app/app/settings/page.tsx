@@ -543,6 +543,50 @@ function Audit() {
 }
 
 type TenantRow = { id: string; name: string; plan: string; status: string; members: number; created_at: string; subscription: boolean };
+type TenantDetail = Omit<TenantRow, "members"> & {
+  slug: string;
+  members: { email: string; display_name: string; role: string; active: boolean; mfa: boolean; last_login_at: string | null }[];
+  api_keys: { name: string; prefix: string; last_used_at: string | null; revoked: boolean }[];
+  usage_30d: Record<string, number>;
+};
+
+// Read-only view of one organization. Opening it is recorded in that organization's audit trail.
+function TenantView({ id, onClose }: { id: string; onClose: () => void }) {
+  const { data, error } = useApi<TenantDetail>(`/admin/tenants/${id}`);
+  return (
+    <section aria-label="Organization details" className="mt-4 rounded border border-line p-3">
+      <div className="mb-2 flex items-center justify-between">
+        <h3 className="text-[13px] font-medium text-fg">{data?.name ?? "Organization"}</h3>
+        <Button variant="ghost" onClick={onClose}>Close</Button>
+      </div>
+      {error !== undefined && <ErrorNote error={error} />}
+      {!data && error === undefined && <Skeleton rows={4} />}
+      {data && (
+        <div className="space-y-3 text-[12.5px]">
+          <p className="text-dim">{data.slug} · {data.plan} · {data.status} · created {fmtDate(data.created_at)}{data.subscription && " · subscribed"}</p>
+          <table className="w-full min-w-[560px]">
+            <thead className="text-left text-[10.5px] tracking-wider text-faint uppercase">
+              <tr className="border-b border-line"><th className="py-1.5 font-medium">Member</th><th className="font-medium">Role</th><th className="font-medium">2FA</th><th className="font-medium">Last sign-in</th></tr>
+            </thead>
+            <tbody>
+              {data.members.map((m) => (
+                <tr key={m.email} className="border-b border-line/60">
+                  <td className="py-1.5 text-fg">{m.email}{!m.active && <Badge tone="down">deactivated</Badge>}</td>
+                  <td>{m.role}</td><td>{m.mfa ? "on" : "off"}</td>
+                  <td className="num text-dim">{m.last_login_at ? fmtDateTime(m.last_login_at) : "never"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="text-dim">
+            API keys: {data.api_keys.filter((k) => !k.revoked).length} active, {data.api_keys.filter((k) => k.revoked).length} revoked.
+            {" "}Usage, last 30 days: {Object.keys(data.usage_30d).length === 0 ? "none" : Object.entries(data.usage_30d).map(([metric, n]) => `${metric} ${n}`).join(", ")}.
+          </p>
+        </div>
+      )}
+    </section>
+  );
+}
 
 function PasswordResetLink() {
   const { run, note } = useAction();
@@ -607,13 +651,16 @@ function TwoFactorReset() {
 function Platform() {
   const { data, error, reload } = useApi<{ items: TenantRow[] }>("/admin/tenants");
   const { run, note } = useAction();
+  const { me } = useSession();
+  const [open, setOpen] = useState<string | null>(null);
   if (error) return <ErrorNote error={error} />;
   if (!data) return <Skeleton rows={6} />;
   return (
     <div className="p-4">
       <PasswordResetLink />
       <TwoFactorReset />
-      <p className="mb-3 text-[12px] text-dim">Organizations on this deployment. Plan changes here override billing until the next subscription event.</p>
+      <p className="mb-3 text-[12px] text-dim">Organizations on this deployment. Plan changes here override billing until the next subscription event.
+        Opening an organization is recorded in its audit trail. Your account id, for <code>AUREX_OWNER_USER_IDS</code>: <code className="text-fg">{me.user.id}</code></p>
       {note}
       <table className="w-full min-w-[720px] text-[12.5px]">
         <thead className="text-left text-[10.5px] tracking-wider text-faint uppercase">
@@ -622,7 +669,9 @@ function Platform() {
         <tbody>
           {data.items.map((tenant) => (
             <tr key={tenant.id} className="border-b border-line/60">
-              <td className="py-1.5 text-fg">{tenant.name}{tenant.subscription && <Badge tone="up">subscribed</Badge>}</td>
+              <td className="py-1.5 text-fg">
+                <button type="button" className="text-left underline-offset-2 hover:underline" aria-expanded={open === tenant.id} onClick={() => setOpen(open === tenant.id ? null : tenant.id)}>{tenant.name}</button>
+                {tenant.subscription && <Badge tone="up">subscribed</Badge>}</td>
               <td><select value={tenant.plan} onChange={async (e) => { await run(() => api.patch(`/admin/tenants/${tenant.id}`, { plan: e.target.value })); reload(); }}
                           className="h-7 rounded border border-line-strong bg-ink px-1.5 text-[12px] text-fg">
                 {["community", "pro", "quant", "business", "enterprise"].map((p) => <option key={p}>{p}</option>)}</select></td>
@@ -635,6 +684,7 @@ function Platform() {
           ))}
         </tbody>
       </table>
+      {open && <TenantView key={open} id={open} onClose={() => setOpen(null)} />}
     </div>
   );
 }
