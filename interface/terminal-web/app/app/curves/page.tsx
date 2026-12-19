@@ -1,11 +1,15 @@
 "use client";
 
+import { BellPlus, CandlestickChart } from "lucide-react";
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { LineChart } from "@/components/chart";
 import { ProvenanceLine } from "@/components/provenance";
 import { Button, cx, Empty, ErrorNote, Input, Panel, Skeleton, Stat } from "@/components/ui";
+import { api, describeError } from "@/lib/api";
 import { fmtDate, tone } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
+import { useSession } from "@/lib/session";
 import type { Curve, Curves } from "@/lib/types";
 
 // Latest, 1 month earlier, 1 year earlier: the order the API returns them in.
@@ -55,6 +59,37 @@ function CurveChart({ curve }: { curve: Curve }) {
         </circle>
       ))}
     </svg>
+  );
+}
+
+/** One-click alerts on the stored spread series: once when the curve inverts, once when it turns positive. */
+function SpreadAlerts({ symbol }: { symbol: string }) {
+  const { can } = useSession();
+  const [message, setMessage] = useState<string | null>(null);
+  if (!can("markets.alerts")) return <span className="text-[11px] text-faint">Alerts start with the Pro plan.</span>;
+  async function create(condition: "crosses_below" | "crosses_above", note: string) {
+    setMessage(null);
+    try {
+      await api.post("/markets/alerts", { instrument: symbol, condition, threshold: 0, note, cooldown_minutes: 1440 });
+      setMessage("Alert set. You will be notified after the import that crosses zero.");
+    } catch (error) {
+      setMessage(describeError(error));
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <Button size="sm" onClick={() => create("crosses_below", "The curve inverted.")}>
+        <BellPlus size={13} className="mr-1 inline" />Alert when it inverts
+      </Button>
+      <Button size="sm" onClick={() => create("crosses_above", "The curve is no longer inverted.")}>
+        <BellPlus size={13} className="mr-1 inline" />Alert when it turns positive
+      </Button>
+      <Link href={`/app/markets?symbol=${encodeURIComponent(symbol)}`}
+            className="inline-flex h-6 items-center gap-1 px-1.5 text-[11.5px] text-dim hover:text-fg">
+        <CandlestickChart size={13} />Chart and other alerts
+      </Link>
+      {message && <span role="status" className="text-[11px] text-dim">{message}</span>}
+    </div>
   );
 }
 
@@ -117,6 +152,7 @@ function CurvePanel({ curve, asOf }: { curve: Curve; asOf: string | null }) {
           <Stat label="Shape" value={spread === null ? "—" : spread < 0 ? "Inverted" : "Upward sloping"} />
           <Stat label="Calculation" value={`AUREX engine ${curve.spread.engine_version}`} className="text-dim" />
         </div>
+        <div className="px-3 pt-2"><SpreadAlerts symbol={curve.spread.symbol} /></div>
         <div className="h-48 px-1 pb-1">
           {curve.spread.points.length ? <LineChart series={lines} /> : <Empty title="Not enough data for the spread" />}
         </div>

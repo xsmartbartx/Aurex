@@ -25,7 +25,7 @@ from modules.processing import series as calc
 
 RANGES = {"1M": 31, "3M": 92, "6M": 183, "YTD": None, "1Y": 366, "3Y": 1096, "5Y": 1827, "10Y": 3653, "MAX": None}
 INTERVALS = ("1D", "1W", "1M", "3M")
-CONDITIONS = ("above", "below", "change_pct_above", "change_pct_below")
+CONDITIONS = ("above", "below", "crosses_above", "crosses_below", "change_pct_above", "change_pct_below")
 
 
 def _range_start(range_code: str, today: date) -> date | None:
@@ -532,6 +532,10 @@ def triggered(condition: str, threshold: Decimal, last: Decimal | None, previous
         return last > threshold
     if condition == "below":
         return last < threshold
+    if condition in ("crosses_above", "crosses_below"):  # once, on the value that crosses
+        if previous is None:
+            return False
+        return previous <= threshold < last if condition == "crosses_above" else previous >= threshold > last
     if previous is None or previous == 0:
         return False
     change = (last / previous - 1) * 100
@@ -745,12 +749,14 @@ CURVES: list[dict[str, Any]] = [
         "name": "U.S. Treasury par yield curve",
         "currency": "USD",
         "codes": [f"UST:PAR:{t}" for t in ("1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "20Y", "30Y")],
+        "spread_symbol": "UST10Y2Y",
     },
     {
         "key": "ea",
         "name": "Euro area AAA government spot curve",
         "currency": "EUR",
         "codes": [f"ECB:YC{t}" for t in ("3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "20Y", "30Y")],
+        "spread_symbol": "EUR10Y2Y",
     },
 ]
 CURVE_COMPARISONS = (("Latest", 0), ("1 month earlier", 30), ("1 year earlier", 365))
@@ -815,6 +821,7 @@ def curves(session: Session, scope: Scope, *, on: date | None = None) -> dict[st
                 "points": points,
                 "spread": {
                     "label": "10Y minus 2Y",
+                    "symbol": spec["spread_symbol"],  # the stored series alerts and charts use
                     "unit": "percentage points",
                     "engine_version": ENGINE_VERSION,
                     "latest": spread_points[-1][1] if spread_points else None,

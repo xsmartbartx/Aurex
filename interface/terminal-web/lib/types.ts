@@ -241,7 +241,10 @@ export type Curve = {
   available: boolean;
   dates: { label: string; target: string; date: string | null }[];
   points: CurvePoint[];
-  spread: { label: string; unit: string; engine_version: string; latest: number | null; points: { t: string; v: number }[] };
+  spread: {
+    label: string; symbol: string; unit: string; engine_version: string; latest: number | null;
+    points: { t: string; v: number }[];
+  };
   provenance: Provenance | null;
 };
 export type Curves = { date: string; as_of: string | null; curves: Curve[] };

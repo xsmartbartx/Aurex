@@ -39,7 +39,9 @@ class AlertRule(IdMixin, CreatedMixin, TenantMixin, Base):
     user_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), index=True)
     series_id: Mapped[UUID] = mapped_column(ForeignKey("series.id", ondelete="CASCADE"), index=True)
     instrument_id: Mapped[UUID | None] = mapped_column(ForeignKey("instruments.id", ondelete="CASCADE"))
-    condition: Mapped[str] = mapped_column(String(20))  # above, below, change_pct_above, change_pct_below
+    condition: Mapped[str] = mapped_column(
+        String(20)
+    )  # above, below, crosses_above, crosses_below, change_pct_above, change_pct_below
     threshold: Mapped[Decimal] = mapped_column(Numeric(28, 10))
     note: Mapped[str] = mapped_column(String(200), default="")
     active: Mapped[bool] = mapped_column(Boolean, default=True)

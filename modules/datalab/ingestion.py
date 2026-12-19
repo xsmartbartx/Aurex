@@ -19,6 +19,7 @@ from core.canonical import Batch
 from core.db import system_session
 from core.errors import AurexError, NotFound, ValidationFailure
 from core.types import utcnow
+from modules.datalab import derived
 from modules.datalab.models import (
     CalendarEvent,
     ConnectorRun,
@@ -43,6 +44,7 @@ CONNECTORS: dict[str, Connector] = {
     "ecb_press": ecb.fetch_press,
     "eurostat": eurostat.fetch_indicators,
     "treasury_yields": treasury.fetch_yields,
+    "curve_spreads": derived.fetch_curve_spreads,
     "sec_index": sec.fetch_index,
     "sec_company": sec.fetch_company,
 }
