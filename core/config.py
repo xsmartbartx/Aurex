@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     # Accounts with these emails administer the platform. When empty, the first account does (local use only:
     # on a public site the first sign-up is a race). JSON list, e.g. ["ops@example.com"].
     platform_admin_emails: list[str] = Field(default_factory=list)
+    # Optional second lock: the account ids (UUIDs, shown in Settings > Platform) that may use platform rights. When
+    # set, a platform administrator whose id is not listed has no platform rights. JSON list, e.g. ["4f0c...-..."].
+    owner_user_ids: list[str] = Field(default_factory=list)
     # Header that carries the visitor's address when a trusted proxy sits in front, e.g. "CF-Connecting-IP"
     # behind Cloudflare. Only set it when the origin accepts traffic from that proxy alone.
     client_ip_header: str = ""
@@ -109,6 +112,11 @@ class Settings(BaseSettings):
             url = make_url(self.database_url).set(password=self.database_password)
             self.database_url = url.render_as_string(hide_password=False)
         return self
+
+    def owner_pin_allows(self, user_id: object) -> bool:
+        """True when no owner pin is set, or ``user_id`` is pinned."""
+        pinned = {u.strip().lower() for u in self.owner_user_ids if u.strip()}
+        return not pinned or str(user_id).lower() in pinned
 
     def is_platform_admin_email(self, email: str) -> bool:
         return email.strip().lower() in {e.strip().lower() for e in self.platform_admin_emails}

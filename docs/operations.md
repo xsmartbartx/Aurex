@@ -24,6 +24,10 @@
    holds only while at least one email stays listed: an empty list changes nothing, and existing
    administrators keep their rights. To hand the platform to someone else, list their email instead of
    emptying the setting.
+   For a second lock, copy the administrator's account id from Settings > Platform into
+   `AUREX_OWNER_USER_IDS` (JSON list). While it is set, only the listed accounts use platform rights, even if
+   another account has the administrator flag. Opening an organization from Settings > Platform is recorded
+   in that organization's audit trail, and listing organizations in the administrator's own.
 4. Set `AUREX_ALLOW_SIGNUP=false` if only invited users should get accounts.
 
 ## Password resets

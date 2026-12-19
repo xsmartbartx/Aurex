@@ -294,3 +294,41 @@ def test_client_ip_header_is_used_only_when_configured(monkeypatch):
     assert client_ip(request) == "10.0.0.1"
     monkeypatch.setattr(get_settings(), "client_ip_header", "CF-Connecting-IP")
     assert client_ip(request) == "203.0.113.9"
+
+
+def _make_platform_admin(account) -> None:
+    from security.models import User
+
+    with system_session() as session:
+        session.get(User, account.user_id).is_platform_admin = True
+
+
+def test_platform_admin_views_one_tenant_read_only_and_audited(make_account):
+    from modules.logging.audit import AuditEvent
+
+    admin, other = make_account(plan="pro"), make_account(plan="business")
+    assert admin.get(f"/admin/tenants/{other.tenant_id}").status_code == 403
+    _make_platform_admin(admin)
+    assert admin.get("/admin/tenants").status_code == 200
+    detail = admin.get(f"/admin/tenants/{other.tenant_id}").json()
+    assert detail["plan"] == "business" and [m["email"] for m in detail["members"]] == [other.email]
+    assert detail["members"][0]["role"] == "owner" and "password_hash" not in detail["members"][0]
+    assert admin.get(f"/admin/tenants/{uuid.uuid4()}").status_code == 404
+    with system_session() as session:
+        actions = session.execute(
+            select(AuditEvent.action, AuditEvent.tenant_id).where(AuditEvent.actor_id == admin.user_id)
+        ).all()
+    assert ("platform.tenants_viewed", admin.tenant_id) in actions
+    assert ("platform.tenant_viewed", other.tenant_id) in actions  # shows in the visited organization's own trail
+
+
+def test_owner_pin_limits_platform_rights_to_the_pinned_account(make_account, monkeypatch):
+    owner, second = make_account(plan="pro"), make_account(plan="pro")
+    _make_platform_admin(owner)
+    _make_platform_admin(second)
+    monkeypatch.setattr(get_settings(), "owner_user_ids", [str(owner.user_id).upper()])
+    assert owner.get("/admin/tenants").status_code == 200
+    assert second.get("/admin/tenants").status_code == 403
+    assert second.get(f"/admin/tenants/{owner.tenant_id}").status_code == 403
+    assert second.get("/auth/me").json()["user"]["platform_admin"] is False
+    assert owner.get("/auth/me").json()["user"]["platform_admin"] is True
