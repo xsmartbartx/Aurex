@@ -105,7 +105,7 @@ PLANS: dict[str, Plan] = {
         "Small analytical teams",
         _BUSINESS,
         {
-            "ai_questions_per_day": 100,
+            "ai_questions_per_day": 80,
             "watchlists": 200,
             "portfolios": 100,
             "alerts": 1000,
