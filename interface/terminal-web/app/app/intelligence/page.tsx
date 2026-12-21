@@ -25,7 +25,7 @@ const EXAMPLES = [
 function Ask() {
   const params = useSearchParams();
   const router = useRouter();
-  const { can, me } = useSession();
+  const { can, me, reload: reloadSession } = useSession();
   const [question, setQuestion] = useState(params.get("q") ?? "");
   const [agent, setAgent] = useState("research");
   const [report, setReport] = useState(false);
@@ -50,6 +50,9 @@ function Ask() {
       setMessage(describeError(failure));
     } finally {
       setBusy(false);
+      // The server enforces the current plan limit; refresh it and today's count so the
+      // "questions left" line matches what the server will allow.
+      reloadSession();
     }
   }
 
