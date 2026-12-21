@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     # Optional second lock: the account ids (UUIDs, shown in Settings > Platform) that may use platform rights. When
     # set, a platform administrator whose id is not listed has no platform rights. JSON list, e.g. ["4f0c...-..."].
     owner_user_ids: list[str] = Field(default_factory=list)
+    # "Continue with NEXORA": the shared secret (32+ characters) the NEXORA account app signs sign-in links with
+    # (its AUREX_SSO_SECRET). Empty = off; password sign-in always stays as the break-glass way in.
+    nexora_sso_secret: str = ""
     # Header that carries the visitor's address when a trusted proxy sits in front, e.g. "CF-Connecting-IP"
     # behind Cloudflare. Only set it when the origin accepts traffic from that proxy alone.
     client_ip_header: str = ""

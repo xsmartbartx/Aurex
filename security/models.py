@@ -43,6 +43,8 @@ class User(IdMixin, CreatedMixin, Base):
     totp_enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The last accepted 30-second step, so one code cannot be used twice.
     totp_last_step: Mapped[int | None] = mapped_column(BigInteger)
+    # The NEXORA account this one is linked to, set by the first NEXORA sign-in (security/nexora_sso.py).
+    nexora_user_id: Mapped[str | None] = mapped_column(String(64), unique=True)
 
 
 class Membership(CreatedMixin, Base):
@@ -131,3 +133,12 @@ class BillingEvent(Base):
     type: Mapped[str] = mapped_column(String(80))
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+
+
+class NexoraSignInToken(Base):
+    """A NEXORA sign-in link that was used, kept until it expires, so each link works exactly once."""
+
+    __tablename__ = "nexora_sign_in_tokens"
+
+    jti: Mapped[str] = mapped_column(String(100), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)

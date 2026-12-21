@@ -1,20 +1,21 @@
 """Sign-up, sign-in, sessions and API keys."""
 
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import EmailStr, Field
 from sqlalchemy import select
 
 from core.config import get_settings
 from core.db import system_session
-from core.errors import Unauthenticated
+from core.errors import AurexError, Unauthenticated
 from interface.api.deps import AdminDep, DbDep, ScopeDep, attachment, client_ip
 from modules.integration import mail
 from modules.logging import record_audit
 from modules.validation import Strict
-from security import auth, mfa, privacy
+from security import auth, mfa, nexora_sso, privacy
 from security.controls import rate_limiter, usage_today
 from security.models import ApiKey, Membership, Tenant, User
 from security.plans import get_plan
@@ -128,6 +129,36 @@ def sign_in(body: SignIn, request: Request, response: Response) -> dict:
         return {"status": "mfa_required", "challenge": result.challenge}
     _set_cookie(response, result.token)
     return {"status": "ok"}
+
+
+@router.get("/options")
+def sign_in_options() -> dict:
+    """Which sign-ins this deployment offers, for the sign-in page."""
+    return {"nexora": nexora_sso.enabled()}
+
+
+@router.get("/nexora")
+def sign_in_with_nexora(request: Request, token: str = "") -> RedirectResponse:
+    """The NEXORA account app sends signed-in NEXORA users here with a one-time link (security/nexora_sso.py).
+
+    A browser navigation, so every outcome is a redirect: into the terminal, to the two-factor step (the challenge
+    in the fragment, which never reaches a server or a log), or back to the sign-in page with the reason.
+    """
+    base = get_settings().public_url.rstrip("/")
+    try:
+        rate_limiter.check(f"nexora:{client_ip(request)}", 30, 300)
+        with system_session() as session:
+            result = nexora_sso.sign_in(session, token[:4096])
+    except AurexError as error:
+        with system_session() as session:
+            record_audit(session, action="auth.sign_in", outcome="denied", method="nexora")
+        # A code, not the message: the sign-in page shows its own text for it, so a crafted link cannot put words there.
+        return RedirectResponse(f"{base}/login?nexora_error={quote(error.code)}", 303)
+    if result.challenge:
+        return RedirectResponse(f"{base}/login#mfa={result.challenge}", 303)
+    response = RedirectResponse(f"{base}/app", 303)
+    _set_cookie(response, result.token)
+    return response
 
 
 @router.post("/login/mfa")

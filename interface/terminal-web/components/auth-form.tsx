@@ -2,13 +2,24 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api, describeError } from "@/lib/api";
 import { Button, Field, Input } from "./ui";
 
 type Mode = "login" | "signup" | "invite" | "forgot" | "reset";
 
 const PASSWORD_HINT = "At least 10 characters with an upper-case letter and a digit or symbol.";
+
+const NEXORA_ACCOUNT = (process.env.NEXT_PUBLIC_NEXORA_ACCOUNT_URL ?? "https://account.onenexora.com").replace(/\/+$/, "");
+
+// What /api/v1/auth/nexora sends back on failure: a code, so a crafted link cannot put its own words on this page.
+const NEXORA_ERRORS: Record<string, string> = {
+  nexora_link_invalid: "That NEXORA sign-in link did not work. Try again.",
+  nexora_no_account: "There is no AUREX account for your NEXORA account yet, and this deployment is not open for sign-up.",
+  nexora_other_account: "This AUREX account is linked to a different NEXORA account. Sign in with your password.",
+  nexora_off: "NEXORA sign-in is not available on this deployment. Sign in with your password.",
+  account_deactivated: "This account is deactivated.",
+};
 
 function safeNext(value: string | null): string {
   // Only same-site paths are followed after sign-in.
@@ -23,7 +34,25 @@ export function AuthForm({ mode, token }: { mode: Mode; token?: string }) {
   // After "forgot": whether this deployment sends email, so the page can say what happens next.
   const [requested, setRequested] = useState<{ emailEnabled: boolean } | null>(null);
   // After a right password on an account with two-factor sign-in: the challenge the code completes.
-  const [challenge, setChallenge] = useState<string | null>(null);
+  // Coming back from NEXORA to an account with two-factor sign-in: the challenge rides in the fragment. (This form
+  // renders in the browser only: useSearchParams under Suspense.)
+  const [challenge, setChallenge] = useState<string | null>(() =>
+    mode === "login" && typeof window !== "undefined"
+      ? (window.location.hash.match(/^#mfa=([A-Za-z0-9_=-]{20,300})$/)?.[1] ?? null)
+      : null,
+  );
+  // Whether this deployment accepts "Continue with NEXORA".
+  const [nexora, setNexora] = useState(false);
+  const failed = mode === "login" ? params.get("nexora_error") : null;
+  const nexoraError = failed ? (NEXORA_ERRORS[failed] ?? NEXORA_ERRORS.nexora_link_invalid) : null;
+
+  useEffect(() => {
+    if (mode !== "login") return;
+    if (window.location.hash.startsWith("#mfa=")) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+    api.get<{ nexora: boolean }>("/auth/options").then((o) => setNexora(o.nexora), () => {});
+  }, [mode]);
 
   async function submitCode(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -146,6 +175,20 @@ export function AuthForm({ mode, token }: { mode: Mode; token?: string }) {
         ) : (
           <form onSubmit={submit} className="space-y-3.5 rounded-md border border-line bg-panel p-5">
             <h1 className="text-[15px] font-semibold">{title}</h1>
+            {mode === "login" && nexora && (
+              <>
+                <a href={`${NEXORA_ACCOUNT}/sso/aurex`}
+                   className="inline-flex h-8 w-full items-center justify-center rounded border border-line-strong bg-raised px-3 text-[12.5px] font-medium text-fg transition-colors hover:bg-hover">
+                  Continue with NEXORA
+                </a>
+                <p className="text-center text-[11.5px] text-faint">or with your AUREX password</p>
+              </>
+            )}
+            {nexoraError && !error && (
+              <p role="alert" className="rounded border border-down/30 bg-down/5 px-2.5 py-1.5 text-[12px] text-down">
+                {nexoraError}
+              </p>
+            )}
             {mode === "login" && params.get("reset") === "1" && (
               <p role="status" className="rounded border border-up/30 bg-up/5 px-2.5 py-1.5 text-[12px] text-up">
                 Your password was changed. Sign in with the new one.

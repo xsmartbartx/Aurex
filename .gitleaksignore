@@ -1,3 +1,5 @@
 # False positives, one exact finding each (commit:file:rule:line). Never ignore a whole rule or file.
 # Eurostat SDMX key parts ("Q.CLV_PCH_SM.SCA.B1GQ") in a field then named "key"; renamed in faff2a1.
 392e402bcccf4a78c31908a2b3feb60eb34de505:modules/datalab/catalog.py:generic-api-key:178
+# The NEXORA sign-in tests' made-up signing secret (a test value, never used anywhere); replaced in 790a097.
+af9f336611b44151e3946541add2c6762f9afa6a:tests/test_nexora_sso.py:generic-api-key:20
