@@ -15,6 +15,8 @@ from modules.logging import Severity, log
 
 ANTHROPIC_HOST = "api.anthropic.com"
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# Models with no server-side fallback: Claude Haiku 5.5 keeps a declined request declined and rejects a model list.
+NO_FALLBACK_PREFIXES = ("claude-haiku-",)
 MAX_OUTPUT_TOKENS = 16000  # non-streaming requests stay within the SDK's HTTP timeout at this size
 
 
@@ -69,6 +71,11 @@ class AnthropicModel:
     def complete(
         self, *, system: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]], schema: dict[str, Any]
     ) -> ModelTurn:
+        # A policy decline is re-run on the provider's default fallback model inside the same call,
+        # where the model has one; a refusal is otherwise handled by the caller from `refusal`.
+        fallback: dict[str, Any] = (
+            {} if self.model_id.startswith(NO_FALLBACK_PREFIXES) else {"betas": [FALLBACK_BETA], "fallbacks": "default"}
+        )
         try:
             response = self._client.beta.messages.create(
                 model=self.model_id,
@@ -78,9 +85,7 @@ class AnthropicModel:
                 tools=tools,
                 messages=messages,
                 output_config={"effort": self._effort, "format": {"type": "json_schema", "schema": schema}},
-                # A policy decline is re-run on the provider's default fallback model inside the same call.
-                betas=[FALLBACK_BETA],
-                fallbacks="default",
+                **fallback,
             )
         except anthropic.AuthenticationError as exc:
             raise ProviderError("The model provider rejected the API key", code="model_auth_failed") from exc
