@@ -10,6 +10,7 @@ License register) is the source of truth the system enforces.
 | `ecb-rates` | European Central Bank | Deposit, refinancing and marginal lending rates, €STR, AAA yields 2Y and 10Y | end of day | public | all, with attribution |
 | `ecb-macro` | European Central Bank | Real GDP growth; HICP inflation (ICP dataset ends 2025-12) | historical | public | all, with attribution |
 | `eurostat-macro` | Eurostat | HICP inflation, unemployment rate and real GDP growth for the euro area (EA21), the EU and Germany, France, Italy, Spain, the Netherlands and Poland, since 2000 | historical | public | all, with attribution |
+| `oecd-macro` | OECD | CPI inflation, unemployment rate and real GDP growth for the United States, the United Kingdom, Japan, Canada, Switzerland (no monthly unemployment rate), Sweden, Norway and South Korea, since 2000 | historical | public | all, with attribution |
 | `us-treasury-yields` | U.S. Department of the Treasury | Daily par yields, 1 month to 30 years (11 maturities), since 1990 | end of day | public | all, with attribution |
 | `curve-spreads` | AUREX calculation | 10Y-2Y and 10Y-3M U.S. Treasury spreads, 10Y-2Y euro area AAA spread, recomputed after each yield import | end of day | public | all, with attribution |
 | `ecb-press` | European Central Bank | Titles and links of press releases, speeches and interviews | delayed | public | titles and links only |
@@ -24,6 +25,11 @@ License register) is the source of truth the system enforces.
 - **Eurostat:** cite the source; do not modify statistics. Reuse, including commercial, is free under
   Commission Decision 2011/833/EU (CC BY 4.0). Values Eurostat flags as estimated, provisional or a Eurostat
   estimate (`e`, `p`, `s`) are stored as `estimated`, and low reliability (`u`) as `suspect`.
+- **OECD:** cite the source; do not modify statistics; do not suggest that the OECD endorses a calculation.
+  The register records CC BY 4.0, commercial reuse included, third-party content excluded. **The terms page could
+  not be opened when the dataset was added (2026-12-21); the owner confirms it before the first deployment.**
+  Consumer prices are read from the COICOP 2018 flow first and the older flow second, because countries move
+  between them one by one. Status `E`, `F`, `I` and `P` is stored as `estimated`, `U` and `V` as `suspect`.
 - **U.S. Treasury:** a work of the U.S. Government, in the public domain; the source is cited. Maturities
   appear only for the years they were issued (no 20-year in 1987-1993, no 30-year in 2002-2006).
 - **AUREX calculations** (`curve-spreads`): differences of two stored yields on days both exist, labeled as
@@ -41,7 +47,8 @@ License register) is the source of truth the system enforces.
 Point-in-time reads use `known_at`. Where the provider states no publication time a conservative estimate
 is used: daily ECB series +36 hours, monthly +35 days, quarterly +50 days; Eurostat monthly +60 days and
 quarterly +100 days (later than its usual releases: HICP about 17 days after the month, unemployment about 30,
-GDP 45 to 65 days after the quarter). ECB reference rates are known
+GDP 45 to 65 days after the quarter); OECD prices +60 days, unemployment +90 days (the United Kingdom
+publishes about 75 days after the month) and GDP +100 days. ECB reference rates are known
 at 15:00 UTC on their day, U.S. Treasury yields at 23:00 UTC (published by 6 p.m. Eastern time). An estimate is never later than the moment AUREX stores the value, so a value
 fetched on its own day counts as known from then. Revisions are stored as new versions with the time they
 were seen.
