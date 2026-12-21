@@ -71,7 +71,7 @@ PLANS: dict[str, Plan] = {
         "Analysts and independent researchers",
         _PRO,
         {
-            "ai_questions_per_day": 100,
+            "ai_questions_per_day": 25,
             "watchlists": 20,
             "portfolios": 10,
             "alerts": 50,
@@ -88,7 +88,7 @@ PLANS: dict[str, Plan] = {
         "Python users and modeling teams",
         _QUANT,
         {
-            "ai_questions_per_day": 200,
+            "ai_questions_per_day": 50,
             "watchlists": 50,
             "portfolios": 25,
             "alerts": 200,
@@ -105,7 +105,7 @@ PLANS: dict[str, Plan] = {
         "Small analytical teams",
         _BUSINESS,
         {
-            "ai_questions_per_day": 1000,
+            "ai_questions_per_day": 100,
             "watchlists": 200,
             "portfolios": 100,
             "alerts": 1000,

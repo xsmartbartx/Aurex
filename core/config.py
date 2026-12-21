@@ -66,7 +66,11 @@ class Settings(BaseSettings):
 
     # AI. Without a key the deterministic offline engine answers from evidence only.
     anthropic_api_key: str = ""
-    ai_model: str = "claude-opus-5-5"
+    # Claude Haiku 5.5 ($0.10 / $0.50 per million input / output tokens for prompts up to 100K tokens).
+    # A research question runs up to `ai_max_steps` model turns; on Claude Opus 5.5 ($4 / $20) one
+    # question cost about $0.28, so a $29 Pro plan stayed above a 65% gross margin for only ~29
+    # questions a month. Set AUREX_AI_MODEL to a larger model for a deployment that prices for it.
+    ai_model: str = "claude-haiku-5-5"
     ai_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     ai_max_steps: int = 8
     ai_max_seconds: int = 180
