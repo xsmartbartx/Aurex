@@ -29,6 +29,12 @@
    another account has the administrator flag. Opening an organization from Settings > Platform is recorded
    in that organization's audit trail, and listing organizations in the administrator's own.
 4. Set `AUREX_ALLOW_SIGNUP=false` if only invited users should get accounts.
+5. "Continue with NEXORA": set `AUREX_NEXORA_SSO_SECRET` to the same 32+ character value as `AUREX_SSO_SECRET` on
+   the NEXORA account app. The account app then sends signed-in NEXORA users to `/api/v1/auth/nexora` with a
+   two-minute, one-time link. The first time, it links them to the AUREX account with the same email. If there is no
+   such account, it creates one, but only when sign-up is open or the email is a platform administrator's.
+   Accounts with two-factor sign-in still enter their code. Password sign-in keeps working as the break-glass way
+   in. Empty turns the button and the endpoint off.
 
 ## Password resets
 
