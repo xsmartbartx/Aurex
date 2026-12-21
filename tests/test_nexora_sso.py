@@ -17,7 +17,7 @@ from interface.api.main import app
 from security import mfa
 from security.models import User
 
-SECRET = "nexora-test-secret-with-at-least-32-characters"
+SECRET = "n" * 48  # a test value; low entropy on purpose, so secret scanners stay quiet
 RUN = uuid.uuid4().hex[:8]  # the test database outlives a run: fresh people every time
 
 
