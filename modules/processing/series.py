@@ -2,7 +2,7 @@
 
 import math
 from collections.abc import Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import numpy as np
@@ -268,3 +268,25 @@ def spread(long: Sequence[tuple[date, Any]], short: Sequence[tuple[date, Any]]) 
     """Difference of two yields on the days both are published, in percentage points (long minus short)."""
     other = dict(short)
     return [(when, round(value - other[when], 6)) for when, value in long if when in other]
+
+
+# Days back that land inside the previous period, whose end is then the last value on or before that day.
+_PREVIOUS_PERIOD = {"M": 28, "Q": 89}
+
+
+def level_changes(points: Sequence[tuple[date, float]], frequency: str) -> dict[str, Any] | None:
+    """The latest value of a monthly or quarterly rate and its change, in percentage points, against the previous
+    period and the same period a year earlier. A period with no value gives no change, never an older one."""
+    if frequency not in _PREVIOUS_PERIOD:
+        raise ValidationFailure("Unsupported frequency", details={"allowed": sorted(_PREVIOUS_PERIOD)})
+    if not points:
+        return None
+    when, value = points[-1]
+    previous = value_on(points, when - timedelta(days=_PREVIOUS_PERIOD[frequency]))
+    year = value_on(points, when - timedelta(days=365))
+    return {
+        "date": when,
+        "value": value,
+        "change": round(value - previous[1], 6) if previous else None,
+        "change_1y": round(value - year[1], 6) if year else None,
+    }

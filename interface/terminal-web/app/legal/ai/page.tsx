@@ -25,6 +25,8 @@ export default function AiNotice() {
         <h2>Data sources</h2>
         <ul>
           <li>European Central Bank, ECB Data Portal: exchange rates, interest rates, yields and macro indicators, shown unmodified with attribution.</li>
+          <li>Eurostat and the OECD: inflation, unemployment and GDP growth by country, shown unmodified with attribution.</li>
+          <li>U.S. Department of the Treasury: daily par yields.</li>
           <li>U.S. Securities and Exchange Commission, EDGAR: filings and reported financial facts.</li>
           <li>AUREX demonstration market: fictional companies with generated prices and reports, always labeled.</li>
           <li>Documents your organization uploads, private to your organization.</li>

@@ -89,6 +89,23 @@ def curves(scope: ScopeDep, db: DbDep, date: date_type | None = None) -> dict:
     return service.curves(db, scope, on=date)
 
 
+@router.get("/macro")
+def macro(scope: ScopeDep, db: DbDep, date: date_type | None = None) -> dict:
+    return service.macro(db, scope, on=date)
+
+
+@router.get("/macro/{indicator}")
+def macro_history(
+    indicator: str,
+    scope: ScopeDep,
+    db: DbDep,
+    area: Annotated[list[str], Query(max_length=service.MACRO_MAX_AREAS)],
+    years: int = 10,
+    date: date_type | None = None,
+) -> dict:
+    return service.macro_history(db, scope, clean_text(indicator, max_len=40), area, years=years, on=date)
+
+
 @router.get("/series/{ref}/chart")
 def chart(
     ref: str,

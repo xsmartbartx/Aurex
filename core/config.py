@@ -61,6 +61,7 @@ class Settings(BaseSettings):
             "www.ecb.europa.eu",
             "ec.europa.eu",
             "home.treasury.gov",
+            "sdmx.oecd.org",
             "data.sec.gov",
             "www.sec.gov",
             "api.anthropic.com",
