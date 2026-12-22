@@ -4,7 +4,7 @@
 #
 # Secrets: the database password and the session secret are generated on first start into the
 # "app-secrets" volume (pipelines/init_secrets.py) and never leave the host. Back that volume up with the
-# database. Further secrets (aurex_anthropic_api_key, aurex_stripe_secret_key, ...) can be added there as
+# database. Further secrets (aurex_anthropic_api_key, aurex_nexora_sync_secret, ...) can be added there as
 # files or set in .env.
 # Site settings (AUREX_PUBLIC_URL, AUREX_PLATFORM_ADMIN_EMAILS, AUREX_SEC_USER_AGENT, ...) come from .env or
 # from one more override file, e.g. compose.site.yml (kept out of git):

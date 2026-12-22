@@ -18,7 +18,7 @@ AUREX does not execute trades and does not give investment advice.
 | DataLab | Dataset catalog with freshness, run history and quality flags; license register enforced at ingestion, retrieval, AI context and output |
 
 Platform: organizations with roles, invitations, API keys, append-only audit trail, plans as entitlement
-sets, Stripe subscriptions in cloud mode, row-level security on every tenant table.
+sets, plans bought in NEXORA in cloud mode, row-level security on every tenant table.
 
 Data shipped with the build: ECB exchange rates, key interest rates, the euro area AAA yield curve and
 macro indicators; ECB press feed; Eurostat inflation, unemployment and GDP growth for the euro area, the EU
@@ -83,7 +83,7 @@ explanations. The important ones:
 | `AUREX_SECRET_KEY` | Required in production. |
 | `AUREX_ANTHROPIC_API_KEY` | Enables the model-driven AI engine. Without it, the offline evidence engine answers. |
 | `AUREX_SEC_USER_AGENT` | Name and contact address, required by the SEC for EDGAR access. |
-| `AUREX_STRIPE_*` | Secret key, webhook secret and plan price ids for subscriptions. |
+| `AUREX_NEXORA_SYNC_SECRET` | Shared with NEXORA, where plans are bought; signs its plan updates. |
 | `AUREX_SMTP_*` | Email for invitations. Without it, administrators copy the invitation link. |
 
 ## Development

@@ -10,7 +10,7 @@ the repository root.
 | core | `core/` | Settings, canonical interface objects, errors, money, database primitives, row-level security setup | Contain business logic or call external systems |
 | validation | `modules/validation` | Strict and lenient schemas, text cleaning, symbol checks, untrusted CSV parsing | Repair data |
 | logging | `modules/logging` | Structured JSON logs with sanitization; append-only audit events | Record credentials, personal data or document text |
-| integration | `modules/integration` | ECB, SEC and demonstration connectors; HTTP with allow-list and SSRF guard; Anthropic model adapter; Stripe; SMTP | Pass unvalidated responses onward |
+| integration | `modules/integration` | ECB, SEC and demonstration connectors; HTTP with allow-list and SSRF guard; Anthropic model adapter; SMTP | Pass unvalidated responses onward |
 | processing | `modules/processing` | Series statistics, indicators, fundamentals and ratios, portfolio accounting and TWR, scenarios, backtests, Monte Carlo | Read or write storage; return a figure without its inputs |
 | analysis | `modules/analysis` | Tool registry, budgets, model loop, evidence ledger, claim verifier | Call external systems directly; originate figures |
 

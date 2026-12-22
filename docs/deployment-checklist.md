@@ -9,7 +9,7 @@
 - [ ] `AUREX_SEC_USER_AGENT` names the operator and a monitored contact address.
 - [ ] Decide the AI setup: model key and default tenant policy, or offline engine only.
 - [ ] SMTP configured, or administrators know invitation links are shown to them.
-- [ ] Cloud mode: Stripe prices, webhook and customer portal configured and tested in test mode first.
+- [ ] Cloud mode: `AUREX_NEXORA_SYNC_SECRET` and `AUREX_NEXORA_SSO_SECRET` set, and a complimentary plan in NEXORA reaches a linked workspace.
 - [ ] Legal pages (`/legal/terms`, `/legal/privacy`, `/legal/ai`) reviewed by counsel and the operator named.
 - [ ] Data licenses: no dataset with `licensed` class enabled without a signed agreement.
 - [ ] Backups scheduled and a restore drill completed on staging.

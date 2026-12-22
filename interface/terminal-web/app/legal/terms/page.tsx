@@ -45,8 +45,8 @@ export default function Terms() {
         </ul>
         <h2>6. Plans, fees and cancellation</h2>
         <p>
-          Paid plans are billed in advance through the payment provider shown at checkout. You can cancel at any time from
-          Settings → Plan and usage; the plan stays active until the end of the paid period and then returns to Community.
+          Paid plans are billed in advance in the NEXORA Console, through the payment provider shown at checkout. You can cancel
+          there at any time; the plan stays active until the end of the paid period and then returns to Community.
         </p>
         <h2>7. Availability and liability</h2>
         <p>

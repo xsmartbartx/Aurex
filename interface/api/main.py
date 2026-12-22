@@ -109,3 +109,5 @@ def health() -> dict:
 for name in ROUTERS:
     module = import_module(f"interface.api.routes.{name}")
     app.include_router(module.router, prefix=API_PREFIX)
+    if hasattr(module, "internal"):
+        app.include_router(module.internal)

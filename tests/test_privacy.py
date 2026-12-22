@@ -8,7 +8,7 @@ from sqlalchemy import func, select, text
 from core.config import get_settings
 from core.db import system_session, tenant_tables
 from interface.api.main import app
-from security.models import Membership, Tenant, User
+from security.models import Membership, NexoraOrgPlan, Tenant, User
 from tests.conftest import PASSWORD
 
 
@@ -110,7 +110,9 @@ def test_paying_organizations_and_the_deployment_administrator_are_protected(mak
     payer = make_account()
     with system_session() as session:
         tenant = session.get(Tenant, payer.tenant_id)
-        tenant.plan, tenant.stripe_subscription_id = "pro", "sub_test_active"
+        tenant.plan = "pro"
+        tenant.nexora_org_id = f"org_{payer.tenant_id.hex}"
+        session.add(NexoraOrgPlan(org_id=tenant.nexora_org_id, plan="pro", as_of=1))
     refused = payer.post("/auth/me/delete", {"password": PASSWORD})
     assert refused.status_code == 409 and "subscription" in refused.json()["error"]["message"]
 

@@ -8,6 +8,7 @@ Environment variables take precedence over these files.
 import os
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -88,21 +89,18 @@ class Settings(BaseSettings):
     sales_contact: str = ""  # an email address or URL; empty hides the "Contact sales" link
     support_contact: str = ""
 
-    # Billing (cloud mode)
-    stripe_secret_key: str = ""
-    stripe_webhook_secret: str = ""
-    stripe_prices: dict[str, str] = Field(default_factory=dict)  # plan -> Stripe price id
-    # Customer portal configuration (bpc_...). Set it when the Stripe account serves other products too;
-    # otherwise the account's default portal, with its branding and plans, is used.
-    stripe_portal_configuration: str = ""
-    # Stripe Tax: calculate tax in Checkout from the customer's address and collect business tax ids. Turn it on
-    # only once Stripe Tax is active on the account (head office and registrations); Stripe refuses it before.
-    stripe_automatic_tax: bool = False
+    # Billing (cloud mode). Plans are bought in NEXORA, which signs plan updates with this shared secret (its
+    # AUREX_SYNC_SECRET, 32+ characters). Empty = the deployment's administrator assigns plans.
+    nexora_sync_secret: str = ""
+    nexora_api_url: str = "https://api.onenexora.com"
+    nexora_console_url: str = "https://console.onenexora.com"  # where plans are bought and managed
+    nexora_sign_in_url: str = "https://account.onenexora.com/sso/aurex"
+    nexora_plan_sync_minutes: int = Field(default=60, ge=5)
     plan_price_labels: dict[str, str] = Field(default_factory=dict)  # plan -> display label
 
     @property
     def billing_enabled(self) -> bool:
-        return self.deployment_mode == "cloud" and bool(self.stripe_secret_key)
+        return self.deployment_mode == "cloud" and len(self.nexora_sync_secret) >= 32
 
     @property
     def default_plan(self) -> str:
@@ -114,6 +112,14 @@ class Settings(BaseSettings):
         if self.database_password:
             url = make_url(self.database_url).set(password=self.database_password)
             self.database_url = url.render_as_string(hide_password=False)
+        return self
+
+    @model_validator(mode="after")
+    def _allow_nexora(self) -> "Settings":
+        """Reading plans needs NEXORA's API, also where the allow-list was set before that."""
+        host = urlsplit(self.nexora_api_url).hostname or ""
+        if self.nexora_sync_secret and host and host not in self.outbound_allow_hosts:
+            self.outbound_allow_hosts = [*self.outbound_allow_hosts, host]
         return self
 
     def owner_pin_allows(self, user_id: object) -> bool:

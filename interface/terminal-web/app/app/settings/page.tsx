@@ -430,31 +430,44 @@ function ApiKeys() {
 }
 
 type PlanCard = { code: string; name: string; audience: string; highlights: string[]; price_label: string; self_serve: boolean; limits: Record<string, number> };
+type NexoraLink = { organization: string | null; managed: boolean; complimentary: boolean; current_period_end: string | null };
 type Usage = { today: Record<string, number>; limits: Record<string, number>; datasets: { dataset: string; channel: string; count: number }[] };
 
 function PlanTab() {
   const { me } = useSession();
-  const params = useSearchParams();
-  const plans = useApi<{ items: PlanCard[]; billing_enabled: boolean; deployment_mode: string; sales_contact: string }>("/billing/plans");
+  const plans = useApi<{ items: PlanCard[]; billing_enabled: boolean; deployment_mode: string; sales_contact: string; console_url: string; nexora_sign_in_url: string }>("/billing/plans");
+  const nexora = useApi<NexoraLink>("/billing/nexora");
   const usage = useApi<Usage>("/org/usage");
   const { run, note } = useAction();
-  const outcome = params.get("checkout");
+  const billing = plans.data?.billing_enabled ? `${plans.data.console_url}/billing` : null;
   const limitText = (n: number | undefined) => (n === undefined ? "—" : n >= 1_000_000 ? "unlimited" : String(n));
   return (
     <div className="space-y-5 p-4">
-      {outcome === "success" && <p className="rounded border border-up/40 bg-up/5 px-3 py-2 text-[12.5px] text-up">Payment received. Your plan changes as soon as the payment provider confirms the subscription.</p>}
-      {outcome === "cancelled" && <p className="text-[12.5px] text-dim">Checkout was cancelled. Nothing was charged.</p>}
       <div className="flex flex-wrap items-center gap-3">
         <div className="text-[13px]">Current plan: <b className="text-gold">{me.tenant.plan_name}</b></div>
-        {plans.data?.billing_enabled && me.role === "owner" && (
-          <Button size="sm" onClick={() => run(async () => { window.location.href = (await api.post<{ url: string }>("/billing/portal")).url; })}>
-            Manage subscription and invoices
-          </Button>
-        )}
+        {billing && <a href={billing} target="_blank" rel="noreferrer" className="text-[12.5px] text-info hover:underline">Plans, cards and invoices in NEXORA</a>}
         {plans.data && !plans.data.billing_enabled && (
           <span className="text-[12px] text-faint">This is a {plans.data.deployment_mode.replace("_", "-")} deployment. Plans are assigned by its administrator.</span>
         )}
       </div>
+      {billing && nexora.data && (
+        <div className="rounded border border-line px-3 py-2 text-[12.5px] text-dim">
+          {nexora.data.organization ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <span>Linked to NEXORA organization <code className="text-fg">{nexora.data.organization}</code>.{" "}
+                {nexora.data.complimentary ? "This plan is complimentary."
+                  : nexora.data.current_period_end ? `Paid until ${fmtDate(nexora.data.current_period_end)}.`
+                  : "A plan bought there applies here within a minute."}</span>
+              {me.role === "owner" && (
+                <Button size="sm" onClick={async () => { await run(() => api.delete("/billing/nexora"), "Unlinked."); window.location.reload(); }}>Unlink</Button>
+              )}
+            </div>
+          ) : (
+            <span>Plans are bought in the NEXORA Console. To use one here, an administrator of the NEXORA organization who owns this workspace
+              signs in once with NEXORA{plans.data?.nexora_sign_in_url && <>: <a href={plans.data.nexora_sign_in_url} className="text-info hover:underline">link this workspace</a></>}.</span>
+          )}
+        </div>
+      )}
       {note}
       {plans.error ? <ErrorNote error={plans.error} /> : !plans.data ? <Skeleton rows={4} /> : (
         <div className="grid gap-2 md:grid-cols-3 xl:grid-cols-5">
@@ -470,12 +483,10 @@ function PlanTab() {
                   {plan.highlights.map((h) => <li key={h} className="flex gap-1.5"><Check size={12} className="mt-0.5 shrink-0 text-up" />{h}</li>)}
                   <li className="text-faint">{limitText(plan.limits.ai_questions_per_day)} AI questions a day · {limitText(plan.limits.members)} seats</li>
                 </ul>
-                {!current && plan.self_serve && me.role === "owner" && (
-                  <Button className="mt-3" variant="primary" size="sm" onClick={() => run(async () => {
-                    window.location.href = (await api.post<{ url: string }>("/billing/checkout", { plan: plan.code })).url;
-                  })}>Choose {plan.name}</Button>
+                {!current && plan.self_serve && billing && (
+                  <a href={billing} target="_blank" rel="noreferrer" className="mt-3 rounded bg-gold px-3 py-1.5 text-center text-[12px] font-medium text-ink hover:bg-[#f6c468]">Buy {plan.name} in NEXORA</a>
                 )}
-                {!current && plan.code === "enterprise" && plans.data?.sales_contact && (
+                {!current && (plan.code === "enterprise" || (billing && plan.code === "quant")) && plans.data?.sales_contact && (
                   <a href={plans.data.sales_contact.includes("@") ? `mailto:${plans.data.sales_contact}` : plans.data.sales_contact}
                      className="mt-3 text-center text-[12px] text-info hover:underline">Contact sales</a>
                 )}
@@ -659,7 +670,7 @@ function Platform() {
     <div className="p-4">
       <PasswordResetLink />
       <TwoFactorReset />
-      <p className="mb-3 text-[12px] text-dim">Organizations on this deployment. Plan changes here override billing until the next subscription event.
+      <p className="mb-3 text-[12px] text-dim">Organizations on this deployment. A plan bought in NEXORA can only be changed there.
         Opening an organization is recorded in its audit trail. Your account id, for <code>AUREX_OWNER_USER_IDS</code>: <code className="text-fg">{me.user.id}</code></p>
       {note}
       <table className="w-full min-w-[720px] text-[12.5px]">
