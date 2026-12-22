@@ -97,7 +97,7 @@ def test_two_factor_accounts_still_need_their_code(make_account):
     assert where.startswith("https://aurex.example.test/login#mfa=")
     assert client.get("/api/v1/auth/me").status_code == 401  # no session before the code
     challenge = where.split("#mfa=", 1)[1]
-    assert mfa.read_challenge(challenge) == uuid.UUID(account.me["user"]["id"])
+    assert mfa.read_challenge(challenge)[0] == uuid.UUID(account.me["user"]["id"])
 
 
 def test_bad_links_are_refused_and_each_link_works_once():

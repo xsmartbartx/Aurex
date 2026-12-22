@@ -21,11 +21,10 @@ from core.errors import Conflict, Forbidden, NotFound, Unauthenticated
 from core.types import Role, Scope, utcnow
 from modules.logging import record_audit
 from modules.logging.audit import AuditEvent
+from security import nexora_plans
 from security.auth import _hasher
 from security.models import ApiKey, Membership, PasswordReset, Tenant, User, UserSession
 
-# Plans that come from a Stripe subscription. An organization on one of them cannot be closed until it is cancelled.
-SUBSCRIPTION_PLANS = frozenset({"pro", "quant", "business"})
 # Never exported: credentials, and sessions (live tokens' metadata is of no use outside AUREX).
 _SECRET_COLUMNS = frozenset({"password_hash", "token_hash", "key_hash"})
 _NOT_EXPORTED = frozenset({"user_sessions"})
@@ -180,10 +179,11 @@ def delete_account(session: Session, scope: Scope, *, password: str) -> list[str
         if others:
             leaving.append(tenant.id)
             continue
-        if tenant.stripe_subscription_id and tenant.plan in SUBSCRIPTION_PLANS:
+        bought = nexora_plans.org_plan(session, tenant.nexora_org_id)
+        if bought is not None and bought.plan != "community" and not bought.complimentary:
             raise Conflict(
-                f"{tenant.name} has an active subscription. Cancel it under Settings → Plan → "
-                "Manage subscription, then delete the account."
+                f"{tenant.name} has an active subscription. Cancel it in the NEXORA Console, and delete the "
+                "account once the paid period is over."
             )
         closing.append(tenant)
 

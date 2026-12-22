@@ -29,7 +29,7 @@ flowchart TB
     DL --> DB[("PostgreSQL")]
     WRK["worker"] --> DL
     WRK --> INT
-    INT --> EXT["ECB, SEC, Anthropic, Stripe, SMTP"]
+    INT --> EXT["ECB, SEC, Anthropic, NEXORA, SMTP"]
 ```
 
 ## Dependency rules (checked in CI by import-linter)
@@ -38,7 +38,7 @@ flowchart TB
    each other, with one published exception: Intelligence reads Markets, Portfolio and Graph.
 2. Product modules reach shared data only through `modules.datalab.access`; DataLab's tables and ingestion
    code are off limits to them.
-3. Only `modules.integration` imports network clients (`httpx`, `anthropic`, `stripe`, `smtplib`, `socket`).
+3. Only `modules.integration` imports network clients (`httpx`, `anthropic`, `smtplib`, `socket`).
 4. The financial engine (`modules.processing`) imports no database or network code.
 
 Where two product modules must be combined (a Monte Carlo run on a portfolio), the API layer composes them.

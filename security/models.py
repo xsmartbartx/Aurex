@@ -7,7 +7,7 @@ from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, false
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -22,8 +22,8 @@ class Tenant(IdMixin, CreatedMixin, Base):
     slug: Mapped[str] = mapped_column(String(63), unique=True)
     plan: Mapped[str] = mapped_column(String(30), default="community")
     status: Mapped[str] = mapped_column(String(20), default="active")
-    stripe_customer_id: Mapped[str | None] = mapped_column(String(80), unique=True)
-    stripe_subscription_id: Mapped[str | None] = mapped_column(String(80))
+    # The NEXORA organization that pays for this workspace (security/nexora_plans.py).
+    nexora_org_id: Mapped[str | None] = mapped_column(String(80), unique=True)
     # Which data classes may be sent to external model providers (section 4.7, rule 6).
     model_policy: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
 
@@ -124,15 +124,17 @@ class MfaRecoveryCode(IdMixin, CreatedMixin, Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class BillingEvent(Base):
-    """Processed payment-provider events, kept so a webhook delivered twice is applied once."""
+class NexoraOrgPlan(Base):
+    """The plan NEXORA gave an organization, kept whether or not a workspace here is linked to it yet."""
 
-    __tablename__ = "billing_events"
+    __tablename__ = "nexora_org_plans"
 
-    id: Mapped[str] = mapped_column(String(120), primary_key=True)
-    type: Mapped[str] = mapped_column(String(80))
-    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    org_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    plan: Mapped[str] = mapped_column(String(30))
+    # When NEXORA read this state (unix seconds): an older message never replaces a newer one.
+    as_of: Mapped[int] = mapped_column(BigInteger)
+    current_period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    complimentary: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
 class NexoraSignInToken(Base):

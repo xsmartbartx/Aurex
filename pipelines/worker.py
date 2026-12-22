@@ -24,7 +24,7 @@ from modules.intelligence import service as intelligence
 from modules.logging import Severity, log
 from modules.markets import service as markets
 from pipelines import jobs
-from security import auth
+from security import auth, nexora_plans
 from security.controls import screen_content
 
 IDLE_SLEEP = 2.0
@@ -169,6 +169,23 @@ def run_one(*, only: tuple[str, ...] = (), exclude: tuple[str, ...] = ()) -> boo
     return True
 
 
+_last_plan_sync: float | None = None
+
+
+def sync_plans_if_due() -> bool:
+    """Read the plans bought in NEXORA, at start and then every AUREX_NEXORA_PLAN_SYNC_MINUTES."""
+    global _last_plan_sync
+    settings = get_settings()
+    now = time.monotonic()
+    if not settings.billing_enabled:
+        return False
+    if _last_plan_sync is not None and now - _last_plan_sync < settings.nexora_plan_sync_minutes * 60:
+        return False
+    _last_plan_sync = now
+    nexora_plans.sync()
+    return True
+
+
 def _stop(*_: Any) -> None:
     global _running
     _running = False
@@ -183,6 +200,10 @@ def _lane(name: str, *, only: tuple[str, ...] = (), exclude: tuple[str, ...] = (
                 schedule_due()
             except Exception as exc:  # noqa: BLE001
                 log("pipeline", "schedule.failed", Severity.ERROR, error=type(exc).__name__)
+            try:
+                sync_plans_if_due()
+            except Exception as exc:  # noqa: BLE001
+                log("pipeline", "plan_sync.failed", Severity.ERROR, error=type(exc).__name__)
         try:
             busy = run_one(only=only, exclude=exclude)
         except Exception as exc:  # noqa: BLE001 - a database hiccup must not end the lane

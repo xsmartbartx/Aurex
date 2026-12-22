@@ -1,9 +1,5 @@
-"""Organization administration, invitations, audit trail, model policy, billing webhooks, platform admin."""
+"""Organization administration, invitations, audit trail, model policy, platform admin."""
 
-import hashlib
-import hmac
-import json
-import time
 import uuid
 
 import pytest
@@ -13,7 +9,6 @@ from sqlalchemy import select
 from core.config import get_settings
 from core.db import system_session
 from interface.api.main import app
-from security.models import Tenant
 from tests.conftest import HEADERS, PASSWORD
 
 
@@ -64,151 +59,6 @@ def test_model_policy_is_owner_controlled(make_account):
 
     with system_session() as session:
         assert auth.external_models_allowed(session, owner.tenant_id) is False
-
-
-def _signed(payload: dict, secret: str) -> tuple[bytes, str]:
-    body = json.dumps(payload).encode()
-    stamp = int(time.time())
-    signature = hmac.new(secret.encode(), f"{stamp}.".encode() + body, hashlib.sha256).hexdigest()
-    return body, f"t={stamp},v1={signature}"
-
-
-@pytest.fixture
-def billing(monkeypatch):
-    settings = get_settings()
-    monkeypatch.setattr(settings, "stripe_secret_key", "sk_test_dummy")
-    monkeypatch.setattr(settings, "stripe_webhook_secret", "whsec_test_secret")
-    monkeypatch.setattr(settings, "stripe_prices", {"pro": "price_pro", "quant": "price_quant"})
-    return settings
-
-
-def test_subscription_webhooks_change_the_plan_once(make_account, billing):
-    account = make_account(plan="community")
-    with system_session() as session:
-        session.get(Tenant, account.tenant_id).stripe_customer_id = "cus_test_1"
-    client = TestClient(app)
-
-    def send(event):
-        body, signature = _signed(event, "whsec_test_secret")
-        return client.post("/api/v1/billing/webhook", content=body, headers={"stripe-signature": signature})
-
-    event = {
-        "id": f"evt_{uuid.uuid4().hex}",
-        "type": "customer.subscription.updated",
-        "created": int(time.time()),
-        "data": {
-            "object": {
-                "id": "sub_1",
-                "customer": "cus_test_1",
-                "status": "active",
-                "items": {"data": [{"price": {"id": "price_quant"}}]},
-            }
-        },
-    }
-    assert send(event).json()["status"] == "plan:quant"
-    assert account.get("/auth/me").json()["tenant"]["plan"] == "quant"
-    assert send(event).json()["status"] == "duplicate"
-    cancelled = {
-        **event,
-        "id": f"evt_{uuid.uuid4().hex}",
-        "type": "customer.subscription.deleted",
-        "data": {"object": {**event["data"]["object"], "status": "canceled"}},
-    }
-    assert send(cancelled).json()["status"] == "plan:community"
-
-    body, _ = _signed(event, "wrong_secret")
-    forged = client.post("/api/v1/billing/webhook", content=body, headers={"stripe-signature": "t=1,v1=00"})
-    assert forged.status_code == 422 and forged.json()["error"]["code"] == "invalid_signature"
-
-
-def test_checkouts_of_other_products_on_a_shared_stripe_account_are_ignored(make_account, billing):
-    account = make_account(plan="community")
-    client = TestClient(app)
-
-    def checkout_completed(metadata, reference):
-        event = {
-            "id": f"evt_{uuid.uuid4().hex}",
-            "type": "checkout.session.completed",
-            "created": int(time.time()),
-            "data": {
-                "object": {
-                    "client_reference_id": reference,
-                    "customer": "cus_shared_1",
-                    "subscription": "sub_shared_1",
-                    "metadata": metadata,
-                }
-            },
-        }
-        body, signature = _signed(event, "whsec_test_secret")
-        return client.post("/api/v1/billing/webhook", content=body, headers={"stripe-signature": signature})
-
-    # Another product's checkout: no AUREX mark and a reference that is not one of AUREX's organizations.
-    foreign = checkout_completed({"plan": "team"}, "org_2xYz")
-    assert foreign.status_code == 200 and foreign.json()["status"] == "ignored"
-    assert checkout_completed({"app": "aurex"}, "not-a-uuid").json()["status"] == "unknown_tenant"
-
-    assert checkout_completed({"app": "aurex", "plan": "pro"}, str(account.tenant_id)).json()["status"] == "linked"
-    with system_session() as session:
-        tenant = session.get(Tenant, account.tenant_id)
-        assert (tenant.stripe_customer_id, tenant.stripe_subscription_id) == ("cus_shared_1", "sub_shared_1")
-
-
-def test_stripe_requests_carry_the_aurex_mark_and_portal_configuration(monkeypatch, billing):
-    from types import SimpleNamespace
-
-    from modules.integration import payments
-
-    calls = {}
-
-    def recorder(name, result):
-        def create(params):
-            calls[name] = params
-            return result
-
-        return SimpleNamespace(create=create)
-
-    fake = SimpleNamespace(
-        v1=SimpleNamespace(
-            customers=recorder("customer", SimpleNamespace(id="cus_1")),
-            checkout=SimpleNamespace(sessions=recorder("checkout", SimpleNamespace(url="https://checkout.example"))),
-            billing_portal=SimpleNamespace(sessions=recorder("portal", SimpleNamespace(url="https://portal.example"))),
-        )
-    )
-    monkeypatch.setattr(payments, "_client", lambda: fake)
-
-    payments.create_customer(name="Org", email="o@example.com", tenant_id="t1")
-    payments.checkout_url(
-        customer_id="cus_1", price_id="price_pro", tenant_id="t1", plan="pro", success_url="s", cancel_url="c"
-    )
-    assert calls["customer"]["metadata"]["app"] == "aurex"
-    assert calls["checkout"]["metadata"]["app"] == calls["checkout"]["subscription_data"]["metadata"]["app"] == "aurex"
-    assert "automatic_tax" not in calls["checkout"]  # off until Stripe Tax is active on the account
-
-    monkeypatch.setattr(billing, "stripe_automatic_tax", True)
-    payments.checkout_url(
-        customer_id="cus_1", price_id="price_pro", tenant_id="t1", plan="pro", success_url="s", cancel_url="c"
-    )
-    taxed = calls["checkout"]
-    assert taxed["automatic_tax"] == {"enabled": True} and taxed["tax_id_collection"] == {"enabled": True}
-    assert taxed["billing_address_collection"] == "required" and taxed["customer_update"]["address"] == "auto"
-
-    payments.portal_url(customer_id="cus_1", return_url="r")
-    assert "configuration" not in calls["portal"]  # the account default, when none is configured
-    monkeypatch.setattr(billing, "stripe_portal_configuration", "bpc_aurex")
-    payments.portal_url(customer_id="cus_1", return_url="r")
-    assert calls["portal"]["configuration"] == "bpc_aurex"
-
-
-def test_plan_catalog_and_checkout_guards(make_account, billing):
-    plans = TestClient(app).get("/api/v1/billing/plans").json()
-    assert [p["code"] for p in plans["items"]] == ["community", "pro", "quant", "business", "enterprise"]
-    assert next(p for p in plans["items"] if p["code"] == "pro")["self_serve"] is True
-    # A price id alone does not make a plan buyable: without a Stripe key the checkout would fail.
-    billing.stripe_secret_key = ""
-    plans = TestClient(app).get("/api/v1/billing/plans").json()
-    assert not any(p["self_serve"] for p in plans["items"]) and plans["billing_enabled"] is False
-    member = make_account(plan="community")
-    assert member.post("/billing/checkout", {"plan": "enterprise"}).status_code == 422
 
 
 def test_platform_administration_is_restricted(make_account):

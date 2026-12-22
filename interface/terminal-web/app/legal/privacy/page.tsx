@@ -17,7 +17,7 @@ export default function Privacy() {
           <li>Account data: email address, display name, password hash, organization and role.</li>
           <li>Content you create: watchlists, portfolios, questions, answers, theses, uploaded documents and backtests.</li>
           <li>Security records: sign-in events, audit events and request logs. Logs exclude passwords, tokens, email addresses and document content.</li>
-          <li>Billing data, handled by the payment provider. AUREX stores only the provider&apos;s customer and subscription references.</li>
+          <li>Billing data, handled by NEXORA and its payment provider. AUREX stores which NEXORA organization a workspace is linked to, its plan, whether the plan is complimentary, the end of the paid period and when NEXORA last confirmed it. A workspace that paid through AUREX before plans moved to NEXORA also keeps its old payment provider reference, but no card data.</li>
         </ul>
         <h2>Purposes and legal bases</h2>
         <ul>

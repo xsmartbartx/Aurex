@@ -18,7 +18,6 @@ dependencies = [
     "python-multipart>=0.0.12",
     "numpy>=2.0",
     "anthropic>=0.40",
-    "stripe>=11.0",
     "cryptography>=44",
     "segno>=1.6",
 ]
@@ -101,7 +100,7 @@ source_modules = [
     "modules.datalab", "modules.markets", "modules.intelligence",
     "modules.portfolio", "modules.quant", "modules.graph",
 ]
-forbidden_modules = ["httpx", "anthropic", "stripe", "requests", "smtplib", "socket"]
+forbidden_modules = ["httpx", "anthropic", "requests", "smtplib", "socket"]
 
 [[tool.importlinter.contracts]]
 name = "The financial engine is pure: no storage, no network"

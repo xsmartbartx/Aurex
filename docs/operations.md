@@ -32,7 +32,8 @@
 5. "Continue with NEXORA": set `AUREX_NEXORA_SSO_SECRET` to the same 32+ character value as `AUREX_SSO_SECRET` on
    the NEXORA account app. The account app then sends signed-in NEXORA users to `/api/v1/auth/nexora` with a
    two-minute, one-time link. The first time, it links them to the AUREX account with the same email. If there is no
-   such account, it creates one, but only when sign-up is open or the email is a platform administrator's.
+   such account, it creates one, but only when sign-up is open, the email is a platform administrator's or the
+   person administers a NEXORA organization with an AUREX plan.
    Accounts with two-factor sign-in still enter their code. Password sign-in keeps working as the break-glass way
    in. Empty turns the button and the endpoint off.
 
@@ -53,7 +54,7 @@ instead of the production overlay. It publishes nothing, and it needs no secrets
 start the `init-secrets` job generates the database password and `AUREX_SECRET_KEY` into the
 `app-secrets` volume, readable only by the database and the application, and never replaces them.
 Back that volume up together with the database. More secrets can be added to it as files named after
-the variable (`aurex_anthropic_api_key`, `aurex_stripe_secret_key`, ...) or set in `.env`.
+the variable (`aurex_anthropic_api_key`, `aurex_nexora_sync_secret`, ...) or set in `.env`.
 
 Site settings go in `.env` or in one more override file kept out of git, for example `compose.site.yml`:
 
@@ -121,22 +122,33 @@ migration job runs first; the API and worker start only after it succeeds.
 
 ## Billing (cloud mode)
 
-Create products and recurring prices in Stripe, set `AUREX_STRIPE_PRICES` (for example
-`{"pro":"price_...","quant":"price_...","business":"price_..."}`), `AUREX_PLAN_PRICE_LABELS`, and add a
-webhook endpoint `https://<domain>/api/v1/billing/webhook` for `checkout.session.completed` and
-`customer.subscription.*` events. Put its signing secret in `AUREX_STRIPE_WEBHOOK_SECRET`. Enable the
-customer portal in Stripe so owners can change plans and download invoices.
+AUREX takes no payments. Plans are bought in the NEXORA Console, and NEXORA tells AUREX which plan each
+organization has:
 
-On a Stripe account shared with other products, every product's webhook receives every event. AUREX
-marks its customers, checkouts and subscriptions with the metadata `app: aurex`, acts only on checkouts
-that carry it, and ignores subscriptions of customers it does not know. Create a portal configuration for
-AUREX (its own headline, legal links, return URL and the AUREX prices customers may switch between) and
-set its id in `AUREX_STRIPE_PORTAL_CONFIGURATION`; otherwise the account's default portal is shown.
+1. Set `AUREX_NEXORA_SYNC_SECRET` to the same 32+ character value as `AUREX_SYNC_SECRET` on NEXORA's API.
+2. Turn on "Continue with NEXORA" (`AUREX_NEXORA_SSO_SECRET`, see First start): signing in is what links a
+   NEXORA organization to a workspace.
 
-To collect sales tax or VAT with Stripe Tax, first complete its settings in the Stripe Dashboard (head
-office address and a registration for every place you are registered), give the AUREX products a tax
-code and the prices a tax behavior, then set `AUREX_STRIPE_AUTOMATIC_TAX=true`. Checkout then requires a
-billing address, saves it on the customer, accepts business tax ids and adds the tax.
+NEXORA calls `POST /api/internal/org-plan` when a plan changes, signed with the secret. The worker also reads
+all plans from `https://api.onenexora.com` at start and every `AUREX_NEXORA_PLAN_SYNC_MINUTES` (60), which heals
+a missed call. If NEXORA cannot be read, plans stay as they are.
+
+- When an administrator of a NEXORA organization signs in with NEXORA, the organization is linked to the oldest
+  workspace they own that has no link yet. One organization pays for one workspace. An organization with a plan
+  replaces a link to one without. The owner sees the link under Settings → Plan and can remove it.
+- A plan bought before the first visit waits, and applies when the workspace is linked. That administrator may
+  create an account even while sign-up is closed.
+- A linked workspace whose organization NEXORA has given a plan can only change plan in NEXORA, including
+  complimentary plans. Other workspaces keep the plan given to them under Settings → Platform.
+- The audit trail records `billing.nexora_linked`, `billing.nexora_unlinked` and `billing.plan_changed`.
+
+`AUREX_PLAN_PRICE_LABELS` overrides the prices on the pricing page; without it they repeat NEXORA's. The former
+`AUREX_STRIPE_*` settings are ignored: remove them, and delete AUREX's webhook endpoint in Stripe.
+
+Before upgrading a deployment that sold plans itself, list the workspaces with an active subscription
+(`select id, name, plan from tenants where stripe_subscription_id is not null`). AUREX no longer hears about
+those subscriptions: cancel each one in Stripe and have the customer buy the plan in the NEXORA Console, or give
+them a complimentary plan there until the paid period ends.
 
 ## Two-factor sign-in
 
@@ -169,7 +181,7 @@ organization the account is the only member of is closed with all of its data. I
 members the person just leaves. It is refused, before anything changes, in three cases:
 
 - the account is the only owner of an organization that has other members
-- an organization that would close still has a paid subscription (cancel it in the billing portal first)
+- an organization that would close still has a paid subscription (cancel it in the NEXORA Console first)
 - the account's email is in `AUREX_PLATFORM_ADMIN_EMAILS`
 
 Audit events are kept, as the privacy notice says, and so are the payment provider's invoices.

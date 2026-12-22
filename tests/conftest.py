@@ -11,7 +11,7 @@ os.environ["AUREX_DEPLOYMENT_MODE"] = "cloud"  # new tenants start on Community,
 os.environ["AUREX_SEC_USER_AGENT"] = ""
 if os.environ.get("AUREX_EVAL_ENGINE") != "model":  # model evaluation keeps the key and is billed
     os.environ["AUREX_ANTHROPIC_API_KEY"] = ""
-os.environ["AUREX_STRIPE_SECRET_KEY"] = ""
+os.environ["AUREX_NEXORA_SYNC_SECRET"] = ""
 os.environ["AUREX_RATE_LIMIT_PER_MINUTE"] = "100000"
 
 import httpx  # noqa: E402

@@ -1,10 +1,11 @@
 """Sign-in with a NEXORA account.
 
 The NEXORA account app (account.onenexora.com/sso/aurex) sends a signed-in NEXORA user here with a two-minute,
-one-time HS256 token: their NEXORA user id, verified email and name, for audience "aurex". This module checks it,
-links the NEXORA account to the AUREX account with that email (or creates one, when sign-up is open or the email is
-a platform administrator's), and then signs in exactly as a password would: an account with two-factor sign-in
-still has to enter its code. Password sign-in stays as the break-glass way in.
+one-time HS256 token: their NEXORA user id, verified email, name and active organization, for audience "aurex". This
+module checks it and links the NEXORA account to the AUREX account with that email. Without one it creates the account,
+when sign-up is open, the email is a platform administrator's or the organization has an AUREX plan. It links the
+organization to a workspace of its administrator (security/nexora_plans.py), and then signs in exactly as a password
+would: an account with two-factor sign-in still has to enter its code. Password sign-in stays as the break-glass way in.
 """
 
 import base64
@@ -25,7 +26,7 @@ from core.config import get_settings
 from core.errors import Forbidden, Unauthenticated
 from core.types import Role
 from modules.logging import record_audit
-from security import auth
+from security import auth, nexora_plans
 from security.models import Membership, NexoraSignInToken, Tenant, User
 
 AUDIENCE = "aurex"
@@ -105,7 +106,7 @@ def _account(session: Session, claims: dict[str, Any]) -> User:
             raise Unauthenticated("This account is deactivated", code="account_deactivated")
         return user
     allowed, admin = auth.sign_up_rights(get_settings(), email, first_user=False)
-    if not allowed:
+    if not allowed and not nexora_plans.is_customer(session, claims):
         raise Forbidden(
             "There is no AUREX account for this NEXORA account, and sign-up is closed", code="nexora_no_account"
         )
@@ -142,6 +143,8 @@ def sign_in(session: Session, token: str) -> auth.SignInResult:
     claims = verify(token)
     _use_once(session, claims)
     user = _account(session, claims)
-    if mfa.enabled(user):
-        return auth.SignInResult(challenge=mfa.issue_challenge(user.id))
+    org_id = nexora_plans.admin_org(claims)
+    if mfa.enabled(user):  # the organization is linked once the code is right
+        return auth.SignInResult(challenge=mfa.issue_challenge(user.id, org_id=org_id))
+    nexora_plans.link_workspace(session, user, org_id)
     return auth.SignInResult(token=auth.complete_sign_in(session, user))
