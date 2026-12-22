@@ -10,7 +10,7 @@ AUREX does not execute trades and does not give investment advice.
 
 | Module | What it does |
 |---|---|
-| Markets | Instrument search, charts with indicators, watchlists with pinning, price alerts (including crossings), screener, yield curves (U.S. and euro area, any day since 1990, with the 10-year minus 2-year spread and one-click inversion alerts), correlations, event calendar, configurable workspaces |
+| Markets | Instrument search, charts with indicators, watchlists with pinning, price alerts (including crossings), screener, yield curves (U.S. and euro area, any day since 1990, with the 10-year minus 2-year spread and one-click inversion alerts), macro comparison of 16 economies (inflation, unemployment, GDP growth), correlations, event calendar, configurable workspaces |
 | Intelligence | Questions answered by six agents (Research, Earnings, Macro, Risk, Data Quality, Thesis Monitor) with cited evidence, claim verification, reproducible answer records, document search and upload, company fundamentals, thesis monitoring |
 | Portfolio | Virtual portfolios, CSV import, time-weighted returns, benchmark comparison, exposures, concentration, limits, stress scenarios |
 | Quant | Point-in-time backtests with mandatory costs and latency, in- and out-of-sample reporting, variant counting, seeded Monte Carlo simulation |
@@ -22,7 +22,8 @@ sets, plans bought in NEXORA in cloud mode, row-level security on every tenant t
 
 Data shipped with the build: ECB exchange rates, key interest rates, the euro area AAA yield curve and
 macro indicators; ECB press feed; Eurostat inflation, unemployment and GDP growth for the euro area, the EU
-and six member states; the U.S. Treasury yield curve; SEC EDGAR filings and reported facts (with an operator-supplied contact); a fictional
+and six member states; the same indicators from the OECD for the United States, the United Kingdom, Japan and five
+more economies; the U.S. Treasury yield curve; SEC EDGAR filings and reported facts (with an operator-supplied contact); a fictional
 demonstration market for trying every module without a data contract.
 
 ## Quick start (local)

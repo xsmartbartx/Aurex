@@ -248,3 +248,18 @@ export type Curve = {
   provenance: Provenance | null;
 };
 export type Curves = { date: string; as_of: string | null; curves: Curve[] };
+
+export type MacroValue = {
+  date: string; value: number; change: number | null; change_1y: number | null; quality: string; series: string; symbol: string;
+};
+export type MacroIndicator = { key: string; name: string; unit: string; frequency: string; definition: string };
+export type MacroArea = { key: string; name: string; values: Record<string, MacroValue | null> };
+export type Macro = {
+  date: string; as_of: string | null; engine_version: string;
+  indicators: MacroIndicator[]; areas: MacroArea[]; sources: Provenance[];
+};
+export type MacroHistory = {
+  indicator: string; name: string; unit: string; date: string; as_of: string | null;
+  series: { area: string; name: string; series: string; points: { t: string; v: number }[] }[];
+  missing: { area: string; name: string }[]; sources: Provenance[];
+};

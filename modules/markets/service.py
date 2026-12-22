@@ -763,6 +763,15 @@ CURVE_COMPARISONS = (("Latest", 0), ("1 month earlier", 30), ("1 year earlier", 
 SPREAD_HISTORY_DAYS = 731
 
 
+def _known_on(on: date | None) -> tuple[date, datetime | None]:
+    """The requested day (today without one) and the cut-off for a read of what was known at its end."""
+    today = utcnow().date()
+    day = on or today
+    if day > today:
+        raise ValidationFailure("The date cannot be in the future")
+    return day, None if day == today else datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=UTC)
+
+
 def _tenor(code: str) -> str:
     return code.rsplit(":", 1)[-1].removeprefix("YC")
 
@@ -770,11 +779,7 @@ def _tenor(code: str) -> str:
 def curves(session: Session, scope: Scope, *, on: date | None = None) -> dict[str, Any]:
     """Yield curves on a day as known at its end, the same curves 1 month and 1 year earlier, and the
     10-year minus 2-year spread over two years. Days without a value use the last one within 10 days."""
-    today = utcnow().date()
-    day = on or today
-    if day > today:
-        raise ValidationFailure("The date cannot be in the future")
-    as_of = None if day == today else datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=UTC)
+    day, as_of = _known_on(on)
     start = day - timedelta(days=max(SPREAD_HISTORY_DAYS, max(offset for _, offset in CURVE_COMPARISONS)) + 14)
     out = []
     for spec in CURVES:
@@ -831,3 +836,147 @@ def curves(session: Session, scope: Scope, *, on: date | None = None) -> dict[st
             }
         )
     return {"date": day, "as_of": as_of, "curves": out}
+
+
+# --- Macro comparison -----------------------------------------------------------------------------
+
+# Europe comes from Eurostat (harmonized index), the other economies from the OECD (national index).
+MACRO_AREAS = [
+    ("US", "United States", "oecd"),
+    ("EA", "Euro area", "eurostat"),
+    ("UK", "United Kingdom", "oecd"),
+    ("JP", "Japan", "oecd"),
+    ("CA", "Canada", "oecd"),
+    ("KR", "South Korea", "oecd"),
+    ("CH", "Switzerland", "oecd"),
+    ("SE", "Sweden", "oecd"),
+    ("NO", "Norway", "oecd"),
+    ("EU", "European Union", "eurostat"),
+    ("DE", "Germany", "eurostat"),
+    ("FR", "France", "eurostat"),
+    ("IT", "Italy", "eurostat"),
+    ("ES", "Spain", "eurostat"),
+    ("NL", "Netherlands", "eurostat"),
+    ("PL", "Poland", "eurostat"),
+]
+MACRO_INDICATORS: list[dict[str, Any]] = [
+    {
+        "key": "inflation",
+        "name": "Inflation",
+        "unit": "percent, annual rate",
+        "frequency": "M",
+        "codes": {"eurostat": "ESTAT:HICP:{}", "oecd": "OECD:CPI:{}"},
+        "definition": "Consumer prices against the same month a year earlier. Eurostat areas use the harmonized "
+        "index (HICP), the others their national index (CPI): compare small differences between the two with care.",
+    },
+    {
+        "key": "unemployment",
+        "name": "Unemployment",
+        "unit": "percent of the labor force",
+        "frequency": "M",
+        "codes": {"eurostat": "ESTAT:UNEMP:{}", "oecd": "OECD:UNEMP:{}"},
+        "definition": "Seasonally adjusted monthly rate. Switzerland publishes no monthly rate on this definition.",
+    },
+    {
+        "key": "gdp",
+        "name": "GDP growth",
+        "unit": "percent, annual growth",
+        "frequency": "Q",
+        "codes": {"eurostat": "ESTAT:GDP:{}", "oecd": "OECD:GDP:{}"},
+        "definition": "Real GDP against the same quarter a year earlier, adjusted for season and calendar.",
+    },
+]
+MACRO_LOOKBACK_DAYS = 800  # the latest value, however late, and the one a year before it
+MACRO_MAX_AREAS = 6
+MACRO_MAX_YEARS = 30
+
+
+def _macro_code(indicator: dict[str, Any], prefix: str, source: str) -> str:
+    return indicator["codes"][source].format(prefix)
+
+
+def _add_source(sources: dict[str, Any], provenance: Any) -> None:
+    sources.setdefault(provenance.dataset, provenance)
+
+
+def macro(session: Session, scope: Scope, *, on: date | None = None) -> dict[str, Any]:
+    """Inflation, unemployment and GDP growth by economy: the latest value published by a day and its change against
+    the previous period and the same period a year earlier, in percentage points. Revisions made before AUREX first
+    stored a value are part of it, because the sources publish only the current figures."""
+    day, as_of = _known_on(on)
+    start = day - timedelta(days=MACRO_LOOKBACK_DAYS)
+    sources: dict[str, Any] = {}
+    areas = []
+    for prefix, name, source in MACRO_AREAS:
+        values: dict[str, Any] = {}
+        for item in MACRO_INDICATORS:
+            code = _macro_code(item, prefix, source)
+            try:
+                data = access.series_data(session, scope, code, start=start, end=day, as_of=as_of)
+            except AurexError:
+                values[item["key"]] = None  # not published, not loaded, or not unlocked by the plan
+                continue
+            found = calc.level_changes([(p.t.date(), p.v) for p in data.points], item["frequency"])
+            if found is None:
+                values[item["key"]] = None
+                continue
+            _add_source(sources, data.provenance)
+            values[item["key"]] = {
+                **found,
+                "quality": data.points[-1].q,
+                "series": code,
+                "symbol": f"{prefix}.{code.split(':')[1]}",
+            }
+        areas.append({"key": prefix, "name": name, "values": values})
+    return {
+        "date": day,
+        "as_of": as_of,
+        "engine_version": ENGINE_VERSION,
+        "indicators": [
+            {k: item[k] for k in ("key", "name", "unit", "frequency", "definition")} for item in MACRO_INDICATORS
+        ],
+        "areas": areas,
+        "sources": list(sources.values()),
+    }
+
+
+def macro_history(
+    session: Session, scope: Scope, indicator: str, areas: Sequence[str], *, years: int = 10, on: date | None = None
+) -> dict[str, Any]:
+    """One indicator for up to six economies, as published by a day, for a comparison chart."""
+    item = next((i for i in MACRO_INDICATORS if i["key"] == indicator), None)
+    if item is None:
+        raise NotFound("Unknown indicator", details={"allowed": [i["key"] for i in MACRO_INDICATORS]})
+    known = {prefix: (name, source) for prefix, name, source in MACRO_AREAS}
+    chosen = list(dict.fromkeys(a.strip().upper() for a in areas))
+    if not 1 <= len(chosen) <= MACRO_MAX_AREAS or any(a not in known for a in chosen):
+        raise ValidationFailure(f"Choose 1 to {MACRO_MAX_AREAS} areas", details={"allowed": list(known)})
+    if not 1 <= years <= MACRO_MAX_YEARS:
+        raise ValidationFailure(f"Choose 1 to {MACRO_MAX_YEARS} years")
+    day, as_of = _known_on(on)
+    start = day - timedelta(days=round(years * 365.25))
+    sources: dict[str, Any] = {}
+    series, missing = [], []
+    for prefix in chosen:
+        name, source = known[prefix]
+        code = _macro_code(item, prefix, source)
+        try:
+            data = access.series_data(session, scope, code, start=start, end=day, as_of=as_of)
+        except AurexError:
+            data = None
+        if data is None or not data.points:
+            missing.append({"area": prefix, "name": name})
+            continue
+        _add_source(sources, data.provenance)
+        points = [{"t": p.t.date(), "v": p.v} for p in data.points]
+        series.append({"area": prefix, "name": name, "series": code, "points": points})
+    return {
+        "indicator": item["key"],
+        "name": item["name"],
+        "unit": item["unit"],
+        "date": day,
+        "as_of": as_of,
+        "series": series,
+        "missing": missing,
+        "sources": list(sources.values()),
+    }

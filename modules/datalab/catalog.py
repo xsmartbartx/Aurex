@@ -56,6 +56,17 @@ LICENSES: list[dict[str, Any]] = [
         **_OPEN,
     },
     {
+        "code": "oecd",
+        "provider": "OECD",
+        "data_class": "public",
+        "terms_url": "https://www.oecd.org/en/about/terms-conditions.html",
+        "attribution": "Source: OECD, OECD Data Explorer. Statistics are shown unmodified; derived values are AUREX "
+        "calculations and not endorsed by the OECD.",
+        "notes": "Reuse, including commercial, with citation (CC BY 4.0). Third-party content is excluded. Figures "
+        "are revised.",
+        **_OPEN,
+    },
+    {
         "code": "us-treasury",
         "provider": "U.S. Department of the Treasury",
         "data_class": "public",
@@ -229,6 +240,56 @@ _EUROSTAT_INDICATORS = [
     },
 ]
 
+# OECD economies: area code -> symbol prefix and name. European Union members come from Eurostat, except Sweden,
+# which the Eurostat dataset does not load.
+_OECD_AREAS = {
+    "USA": ["US", "United States"],
+    "GBR": ["UK", "United Kingdom"],
+    "JPN": ["JP", "Japan"],
+    "CAN": ["CA", "Canada"],
+    "CHE": ["CH", "Switzerland"],
+    "SWE": ["SE", "Sweden"],
+    "NOR": ["NO", "Norway"],
+    "KOR": ["KR", "South Korea"],
+}
+_OECD_INDICATORS = [
+    {
+        # Countries move from the older classification to COICOP 2018 one by one; the older flow then stops.
+        "flows": [
+            "OECD.SDD.TPS,DSD_PRICES_COICOP2018@DF_PRICES_C2018_ALL,1.0",
+            "OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0",
+        ],
+        "dimensions": "{areas}.M.N.CPI.PA._T.N.GY",
+        "lag_days": 60,
+        "code": "CPI",
+        "symbol": "CPI",
+        "name": "{area} CPI inflation, annual rate",
+        "unit": "percent",
+        "frequency": "M",
+    },
+    {
+        "flows": ["OECD.SDD.TPS,DSD_LFS@DF_IALFS_UNE_M,1.0"],
+        "dimensions": "{areas}..._Z.Y._T.Y_GE15..M",
+        "except": ["CHE"],  # Switzerland has no monthly rate on this definition
+        "lag_days": 90,  # the United Kingdom publishes a three-month average about 75 days after its middle month
+        "code": "UNEMP",
+        "symbol": "UNEMP",
+        "name": "{area} unemployment rate, seasonally adjusted",
+        "unit": "percent",
+        "frequency": "M",
+    },
+    {
+        "flows": ["OECD.SDD.NAD,DSD_NAMAIN1@DF_QNA_EXPENDITURE_GROWTH_OECD,1.1"],
+        "dimensions": "Q..{areas}.S1..B1GQ......GY.",
+        "lag_days": 100,
+        "code": "GDP",
+        "symbol": "GDP",
+        "name": "{area} real GDP, annual growth",
+        "unit": "percent",
+        "frequency": "Q",
+    },
+]
+
 
 def _series(rows: list[tuple]) -> list[dict[str, str]]:
     keys = ("flow", "key", "code", "symbol", "name", "kind", "unit", "frequency")
@@ -369,6 +430,24 @@ DATASETS: list[dict[str, Any]] = [
         },
         "description": "Inflation, unemployment and real GDP growth for the euro area, the EU and its six largest "
         "economies including Poland. Figures are revised; every revision is kept.",
+    },
+    {
+        "code": "oecd-macro",
+        "name": "OECD macroeconomic indicators",
+        "provider": "OECD",
+        "connector": "oecd",
+        "license": "oecd",
+        "freshness_class": "historical",
+        "interval_minutes": 1440,
+        "stale_after_minutes": 60 * 24 * 21,
+        "config": {
+            "start": "2000-01-01",
+            "overlap_days": 800,
+            "areas": _OECD_AREAS,
+            "indicators": _OECD_INDICATORS,
+        },
+        "description": "Inflation, unemployment and real GDP growth for the United States, the United Kingdom, Japan, "
+        "Canada, Switzerland, Sweden, Norway and South Korea. Figures are revised; every revision is kept.",
     },
     {
         "code": "ecb-press",
