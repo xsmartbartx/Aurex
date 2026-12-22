@@ -84,7 +84,7 @@ function Markets() {
         <Panel className="min-h-44 flex-1" bodyClassName="flex flex-col overflow-hidden">
           <Tabs value={tab} onChange={setTab}
                 options={[{ value: "overview", label: "Instrument" }, { value: "alerts", label: "Alerts" }]} />
-          <div className="min-h-0 flex-1 overflow-auto">
+          <div className="min-h-0 flex-1 overflow-auto" tabIndex={0} role="region" aria-label="Instrument details">
             {!detail.data ? <Skeleton rows={3} /> : tab === "overview" ? <InstrumentFacts detail={detail.data} />
               : <AlertsView detail={detail.data} />}
           </div>

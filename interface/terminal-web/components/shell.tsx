@@ -12,6 +12,7 @@ import { fmtAge, fmtPct, fmtPrice, tone, TYPE_LABEL } from "@/lib/format";
 import { useApi, useDebounced, useHotkeys } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
 import type { Dataset, Notification, SearchHit } from "@/lib/types";
+import { ProductMenu } from "./product-menu";
 import { Badge, cx, Modal } from "./ui";
 
 const NAV = [
@@ -76,6 +77,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <kbd className="ml-auto hidden sm:block">⌘K</kbd>
         </button>
         <div className="ml-auto flex items-center gap-1">
+          <ProductMenu />
           <Notifications />
           <Link
             href="/app/settings"
