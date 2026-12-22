@@ -23,7 +23,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -100,7 +100,10 @@ def _apply(
         return "stale"
     row.plan, row.as_of, row.complimentary = plan, as_of, complimentary
     row.current_period_end = datetime.fromtimestamp(period_end, UTC) if period_end else None
-    tenant = session.scalar(select(Tenant).where(Tenant.nexora_org_id == org_id))
+    # Locked, so a workspace unlinked or linked elsewhere at this moment is not given this plan.
+    tenant = session.scalar(
+        select(Tenant).where(Tenant.nexora_org_id == org_id).with_for_update().execution_options(populate_existing=True)
+    )
     if tenant is None:
         return "pending"
     _set_plan(session, tenant, plan)
@@ -126,19 +129,28 @@ def apply_list(session: Session, entitlements: list[Any], *, as_of: int) -> dict
     """Apply Core's full list: an organization that had a plan and is no longer listed goes to Community."""
     counts = {"applied": 0, "pending": 0, "stale": 0, "skipped": 0, "ended": 0}
     listed: set[str] = set()
+    unidentified = False
     for entry in entitlements:
         entry = entry if isinstance(entry, dict) else {}
         org_id, plan = entry.get("org_id"), entry.get("plan_id")
         end, complimentary = entry.get("current_period_end"), entry.get("complimentary", False)
         if isinstance(org_id, str):
             listed.add(org_id)  # named by Core, even if this version cannot read its plan: never ended for that
+        else:
+            unidentified = True
         if not _valid(org_id, plan, end, complimentary):
             counts["skipped"] += 1
             continue
         counts[_apply(session, org_id, plan, as_of=as_of, period_end=end, complimentary=complimentary)] += 1
+    if unidentified:  # whoever that entry was about would look absent, so nobody's plan ends over such a list
+        return counts
     for org_id in session.scalars(select(NexoraOrgPlan.org_id).where(NexoraOrgPlan.plan != FREE)).all():
         if org_id not in listed and _apply(session, org_id, FREE, as_of=as_of) != "stale":
             counts["ended"] += 1
+    # The list also confirms who has no plan, so an older push that arrives late stays ignored.
+    session.execute(
+        update(NexoraOrgPlan).where(NexoraOrgPlan.plan == FREE, NexoraOrgPlan.as_of < as_of).values(as_of=as_of)
+    )
     return counts
 
 
@@ -188,15 +200,16 @@ def is_customer(session: Session, claims: dict[str, Any]) -> bool:
     return get_settings().billing_enabled and _paid(session, admin_org(claims))
 
 
-def link_workspace(session: Session, user: User, claims: dict[str, Any]) -> None:
-    """Link the organization to a workspace this person owns, unless it already has one.
+def link_workspace(session: Session, user: User, org_id: str | None) -> None:
+    """Link the organization (from ``admin_org``) to a workspace this person owns, unless it already has one.
 
     An unlinked workspace is preferred, oldest first. Failing that, an organization with a plan takes over a
     workspace linked to one without, so signing in with the wrong organization first does no lasting harm.
     """
-    org_id = admin_org(claims)
     if org_id is None or not get_settings().billing_enabled:
         return
+    # The plan first, then the workspaces: the order _apply locks them in.
+    row = session.get(NexoraOrgPlan, org_id, with_for_update=True, populate_existing=True)
     if session.scalar(select(Tenant.id).where(Tenant.nexora_org_id == org_id)) is not None:
         return
     owned = session.scalars(
@@ -204,6 +217,8 @@ def link_workspace(session: Session, user: User, claims: dict[str, Any]) -> None
         .join(Membership, Membership.tenant_id == Tenant.id)
         .where(Membership.user_id == user.id, Membership.role == Role.OWNER.value)
         .order_by(Membership.created_at)
+        .with_for_update(of=Tenant)
+        .execution_options(populate_existing=True)
     ).all()
     tenant = next((t for t in owned if t.nexora_org_id is None), None)
     if tenant is None and _paid(session, org_id):
@@ -225,14 +240,13 @@ def link_workspace(session: Session, user: User, claims: dict[str, Any]) -> None
         object_id=tenant.id,
         organization=org_id,
     )
-    row = org_plan(session, org_id)
     if row is not None:
         _set_plan(session, tenant, row.plan)
 
 
 def unlink_workspace(session: Session, scope: Scope) -> None:
     scope.require_role(Role.OWNER)
-    tenant = session.get(Tenant, scope.tenant_id)
+    tenant = session.get(Tenant, scope.tenant_id, with_for_update=True, populate_existing=True)
     if tenant is None or tenant.nexora_org_id is None:
         raise NotFound("This organization is not linked to NEXORA")
     org_id, tenant.nexora_org_id = tenant.nexora_org_id, None

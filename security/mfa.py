@@ -200,30 +200,34 @@ def admin_reset(session: Session, scope: Scope, *, email: str) -> None:
 # --- The second sign-in step -------------------------------------------------------------------------------------
 
 
-def issue_challenge(user_id: UUID, *, now: float | None = None) -> str:
-    """A signed, short-lived proof that the password was right. It carries no secret and expires in five minutes."""
-    payload = f"{user_id}.{int(now or time.time()) + CHALLENGE_TTL}"
+def issue_challenge(user_id: UUID, *, org_id: str | None = None, now: float | None = None) -> str:
+    """A signed, short-lived proof that the first step was right. It carries no secret and expires in five minutes.
+
+    ``org_id`` is the NEXORA organization to link once the code is right too."""
+    payload = f"{user_id}.{org_id or ''}.{int(now or time.time()) + CHALLENGE_TTL}"
     signature = hmac.new(_derived_key("mfa-challenge"), payload.encode(), hashlib.sha256).hexdigest()
     return base64.urlsafe_b64encode(f"{payload}.{signature}".encode()).decode()
 
 
-def read_challenge(challenge: str) -> UUID:
+def read_challenge(challenge: str) -> tuple[UUID, str | None]:
     expired = Unauthenticated("The sign-in step expired. Enter your password again.")
     try:
-        user_id, expires, signature = base64.urlsafe_b64decode(challenge.encode()).decode().split(".")
-        expected = hmac.new(_derived_key("mfa-challenge"), f"{user_id}.{expires}".encode(), hashlib.sha256)
+        user_id, org_id, expires, signature = base64.urlsafe_b64decode(challenge.encode()).decode().split(".")
+        expected = hmac.new(_derived_key("mfa-challenge"), f"{user_id}.{org_id}.{expires}".encode(), hashlib.sha256)
         if not hmac.compare_digest(expected.hexdigest(), signature) or int(expires) < time.time():
             raise expired
-        return UUID(user_id)
+        return UUID(user_id), org_id or None
     except (ValueError, UnicodeDecodeError) as exc:
         raise expired from exc
 
 
 def complete_challenge(session: Session, *, challenge: str, code: str) -> str:
     """Check the code for a challenge and open the session. Returns the session token."""
+    from security import nexora_plans
     from security.auth import complete_sign_in
 
-    user = session.get(User, read_challenge(challenge))
+    user_id, org_id = read_challenge(challenge)
+    user = session.get(User, user_id)
     if user is None or not user.is_active or not enabled(user):
         raise Unauthenticated("The sign-in step expired. Enter your password again.")
     if _verify_code(user, code):
@@ -232,6 +236,7 @@ def complete_challenge(session: Session, *, challenge: str, code: str) -> str:
         method = "recovery_code"
     else:
         raise Unauthenticated("That code is not right")
+    nexora_plans.link_workspace(session, user, org_id)
     token = complete_sign_in(session, user)
     record_audit(session, action="auth.mfa_passed", actor_id=user.id, method=method)
     return token

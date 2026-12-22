@@ -459,7 +459,7 @@ function PlanTab() {
                   : nexora.data.current_period_end ? `Paid until ${fmtDate(nexora.data.current_period_end)}.`
                   : "A plan bought there applies here within a minute."}</span>
               {me.role === "owner" && (
-                <Button size="sm" onClick={async () => { await run(() => api.delete("/billing/nexora"), "Unlinked."); window.location.reload(); }}>Unlink</Button>
+                <Button size="sm" onClick={async () => { if (await run(() => api.delete("/billing/nexora"), "Unlinked.")) window.location.reload(); }}>Unlink</Button>
               )}
             </div>
           ) : (

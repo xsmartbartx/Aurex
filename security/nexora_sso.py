@@ -143,7 +143,8 @@ def sign_in(session: Session, token: str) -> auth.SignInResult:
     claims = verify(token)
     _use_once(session, claims)
     user = _account(session, claims)
-    nexora_plans.link_workspace(session, user, claims)
-    if mfa.enabled(user):
-        return auth.SignInResult(challenge=mfa.issue_challenge(user.id))
+    org_id = nexora_plans.admin_org(claims)
+    if mfa.enabled(user):  # the organization is linked once the code is right
+        return auth.SignInResult(challenge=mfa.issue_challenge(user.id, org_id=org_id))
+    nexora_plans.link_workspace(session, user, org_id)
     return auth.SignInResult(token=auth.complete_sign_in(session, user))

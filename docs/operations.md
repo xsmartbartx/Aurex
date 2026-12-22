@@ -145,6 +145,11 @@ a missed call. If NEXORA cannot be read, plans stay as they are.
 `AUREX_PLAN_PRICE_LABELS` overrides the prices on the pricing page; without it they repeat NEXORA's. The former
 `AUREX_STRIPE_*` settings are ignored: remove them, and delete AUREX's webhook endpoint in Stripe.
 
+Before upgrading a deployment that sold plans itself, list the workspaces with an active subscription
+(`select id, name, plan from tenants where stripe_subscription_id is not null`). AUREX no longer hears about
+those subscriptions: cancel each one in Stripe and have the customer buy the plan in the NEXORA Console, or give
+them a complimentary plan there until the paid period ends.
+
 ## Two-factor sign-in
 
 Anyone can turn on two-factor sign-in under Settings → Profile. They scan a QR code into an

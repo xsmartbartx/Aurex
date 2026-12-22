@@ -16,7 +16,7 @@ from core.db import system_session
 from interface.api.main import app
 from modules.logging.audit import AuditEvent
 from pipelines import worker
-from security import nexora_plans
+from security import mfa, nexora_plans
 from security.models import NexoraOrgPlan, Tenant, User
 from tests.conftest import PASSWORD
 from tests.test_nexora_sso import SECRET as SSO_SECRET
@@ -143,11 +143,11 @@ def test_the_pull_heals_missed_pushes_and_ends_what_core_no_longer_lists(make_ac
     def core(request: httpx.Request) -> httpx.Response:
         seen.update(url=str(request.url), headers=dict(request.headers))
         entry = {"org_id": orgs[kept], "product": "aurex", "plan_id": "business", "current_period_end": None}
-        return httpx.Response(200, json={"entitlements": [{**entry, "complimentary": True, "limits": {}}, "junk"]})
+        return httpx.Response(200, json={"entitlements": [{**entry, "complimentary": True, "limits": {}}]})
 
     transport(core)
     counts = nexora_plans.sync()
-    assert counts["applied"] == 1 and counts["skipped"] == 1 and counts["ended"] >= 1
+    assert counts["applied"] == 1 and counts["ended"] >= 1
     assert (plan_of(kept), plan_of(ended)) == ("business", "community")
     # NEXORA never named this organization, so the plan its administrator was given here stays.
     assert plan_of(manual) == "quant"
@@ -184,6 +184,33 @@ def test_an_unreadable_entry_does_not_end_the_plan(make_account, transport):
     transport(lambda r: httpx.Response(200, json={"entitlements": [{"org_id": org_id, "plan_id": "platinum"}]}))
     nexora_plans.sync()
     assert plan_of(account) == "pro"
+    # one that names nobody makes the whole list unusable for ending plans
+    transport(lambda r: httpx.Response(200, json={"entitlements": ["junk"]}))
+    assert nexora_plans.sync()["ended"] == 0
+    assert plan_of(account) == "pro"
+
+
+def test_a_late_push_older_than_the_pull_does_not_bring_a_plan_back(make_account, transport):
+    account, org_id, now = make_account(plan="community"), new_org(), int(time.time())
+    sign_in(account.email, org_id)
+    push(org_id, "community", at=now - 120)
+    transport(lambda r: httpx.Response(200, json={"entitlements": []}))
+    nexora_plans.sync()
+    assert push(org_id, "pro", at=now - 60).json() == {"status": "stale"}
+    assert plan_of(account) == "community"
+
+
+def test_with_two_factor_sign_in_the_link_waits_for_the_code(make_account):
+    account, org_id = make_account(plan="community"), new_org()
+    push(org_id, "pro")
+    setup = account.post("/auth/mfa/setup").json()
+    step = int(time.time()) // mfa.PERIOD
+    account.post("/auth/mfa/enable", {"code": mfa.totp(setup["secret"], step)})
+    client, where = follow(link(email=account.email, org=org_id, role="admin"))
+    assert linked_org(account.tenant_id) is None and plan_of(account) == "community"
+    body = {"challenge": where.split("#mfa=", 1)[1], "code": mfa.totp(setup["secret"], step + 1)}
+    assert client.post("/api/v1/auth/login/mfa", json=body).status_code == 200
+    assert linked_org(account.tenant_id) == org_id and plan_of(account) == "pro"
 
 
 def test_the_worker_pulls_at_start_and_then_on_schedule(monkeypatch, nexora):
