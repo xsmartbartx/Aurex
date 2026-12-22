@@ -25,9 +25,11 @@ License register) is the source of truth the system enforces.
 - **Eurostat:** cite the source; do not modify statistics. Reuse, including commercial, is free under
   Commission Decision 2011/833/EU (CC BY 4.0). Values Eurostat flags as estimated, provisional or a Eurostat
   estimate (`e`, `p`, `s`) are stored as `estimated`, and low reliability (`u`) as `suspect`.
-- **OECD:** cite the source; do not modify statistics; do not suggest that the OECD endorses a calculation.
-  The register records CC BY 4.0, commercial reuse included, third-party content excluded. **The terms page could
-  not be opened when the dataset was added (2026-12-21); the owner confirms it before the first deployment.**
+- **OECD:** CC BY 4.0 since 1 July 2024, commercial reuse included (terms confirmed by the owner in December 2026).
+  Cite as `OECD (year), (dataset name), (data source) DOI or URL (accessed on (date))`; AUREX fills in the year and
+  the date from the last import. Mark adaptations and state that they are not an official view of the OECD or its
+  member countries. Do not use the OECD logo. Third-party content is excluded: the descriptions of the four datasets
+  name no such restriction (checked 2026-12-21); check them again before adding another one.
   Consumer prices are read from the COICOP 2018 flow first and the older flow second, because countries move
   between them one by one. Status `E`, `F`, `I` and `P` is stored as `estimated`, `U` and `V` as `suspect`.
 - **U.S. Treasury:** a work of the U.S. Government, in the public domain; the source is cited. Maturities

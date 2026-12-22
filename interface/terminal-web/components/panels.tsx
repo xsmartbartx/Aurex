@@ -4,12 +4,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { api, describeError } from "@/lib/api";
-import { fmtAge, fmtCompact, fmtDate, fmtNumber, fmtPct, fmtPrice, fmtRatioPct, tone } from "@/lib/format";
+import {
+  fmtAge, fmtCompact, fmtDate, fmtMove, fmtNumber, fmtPrice, fmtRatioPct, isLevel, quoteMove, tone,
+} from "@/lib/format";
 import { useApi } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
-import type { CalendarEvent, ChartData, Dataset, InstrumentDetail, Notification } from "@/lib/types";
+import type { CalendarEvent, ChartData, Dataset, InstrumentDetail, Notification, SearchHit } from "@/lib/types";
 import { Sparkline } from "./chart";
-import { ChartView, InstrumentHeader, WatchlistView } from "./markets";
+import { ChartView, InstrumentHeader, LevelChange, WatchlistView } from "./markets";
 import { FreshnessBadge, ProvenanceLine } from "./provenance";
 import { DocumentRow, type DocumentItem } from "./intelligence";
 import { Badge, Button, cx, Empty, ErrorNote, Skeleton, Stat } from "./ui";
@@ -28,9 +30,19 @@ function QuotePanel() {
         <>
           <Sparkline values={chart.data.points.map((p) => p.v)} width={260} height={44} />
           <div className="grid grid-cols-3 gap-3">
-            <Stat label="3M return" value={fmtRatioPct(chart.data.summary.total_return)} className={tone(chart.data.summary.total_return)} />
-            <Stat label="Volatility" value={fmtRatioPct(chart.data.summary.volatility).replace("+", "")} />
-            <Stat label="Max drawdown" value={fmtRatioPct(chart.data.summary.max_drawdown)} className="text-down" />
+            {isLevel(chart.data.series.unit) ? (
+              <>
+                <LevelChange data={chart.data} />
+                <Stat label="High" value={fmtPrice(chart.data.summary.high)} />
+                <Stat label="Low" value={fmtPrice(chart.data.summary.low)} />
+              </>
+            ) : (
+              <>
+                <Stat label="3M return" value={fmtRatioPct(chart.data.summary.total_return)} className={tone(chart.data.summary.total_return)} />
+                <Stat label="Volatility" value={fmtRatioPct(chart.data.summary.volatility).replace("+", "")} />
+                <Stat label="Max drawdown" value={fmtRatioPct(chart.data.summary.max_drawdown)} className="text-down" />
+              </>
+            )}
           </div>
           <ProvenanceLine provenance={chart.data.provenance} />
         </>
@@ -102,15 +114,13 @@ function NotificationsPanel() {
   );
 }
 
-type Movers = { items: { instrument: { id: string; symbol: string; name: string }; quote: { last: number | null; change_pct: number | null } | null }[] };
-
 function MoversPanel({ type }: { type: string }) {
   const { setActive } = useSession();
-  const { data, error } = useApi<Movers>("/markets/instruments", { type, priced: true, limit: 60 });
+  const { data, error } = useApi<{ items: SearchHit[] }>("/markets/instruments", { type, priced: true, limit: 60 });
   if (error) return <ErrorNote error={error} />;
   if (!data) return <Skeleton rows={5} />;
-  const rows = data.items.filter((r) => r.quote?.change_pct !== null && r.quote?.change_pct !== undefined)
-    .sort((a, b) => Math.abs(b.quote!.change_pct!) - Math.abs(a.quote!.change_pct!)).slice(0, 12);
+  const rows = data.items.filter((r) => quoteMove(r.quote) !== null)
+    .sort((a, b) => Math.abs(quoteMove(b.quote)!) - Math.abs(quoteMove(a.quote)!)).slice(0, 12);
   if (rows.length === 0) return <Empty title="No data loaded for this group" />;
   return (
     <table className="w-full border-collapse text-[12px]">
@@ -120,7 +130,7 @@ function MoversPanel({ type }: { type: string }) {
             <td className="num py-1.5 pl-3 font-medium text-fg">{instrument.symbol}</td>
             <td className="max-w-0 truncate text-faint">{instrument.name}</td>
             <td className="num w-20 text-right">{fmtPrice(quote?.last)}</td>
-            <td className={cx("num w-16 pr-3 text-right", tone(quote?.change_pct))}>{fmtPct(quote?.change_pct)}</td>
+            <td className={cx("num w-20 pr-3 text-right whitespace-nowrap", tone(quoteMove(quote)))}>{fmtMove(quote)}</td>
           </tr>
         ))}
       </tbody>

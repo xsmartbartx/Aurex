@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fmtAge, fmtCompact, fmtPct, fmtPrice, fmtSigned, tone } from "../format";
+import { fmtAge, fmtCompact, fmtMove, fmtPct, fmtPrice, fmtSigned, quoteMove, tone } from "../format";
 
 describe("number formatting", () => {
   it("shows prices with precision that fits their size", () => {
@@ -11,6 +11,17 @@ describe("number formatting", () => {
     expect(fmtSigned(1.5)).toBe("+1.50");
     expect(fmtSigned(-1.5)).toBe("−1.50");
     expect(fmtPct(-0.25)).toBe("−0.25%");
+  });
+  it("gives the change of a percentage in points, and of a price in percent", () => {
+    const inflation = { unit: "percent", change: -0.0607, change_pct: -1.62 };
+    const spread = { unit: "percentage points", change: 0.05, change_pct: -125 };
+    const price = { unit: "USD", change: 2.5, change_pct: 1.25 };
+    expect([inflation, spread, price].map(fmtMove)).toEqual(["−0.061 pp", "+0.050 pp", "+1.25%"]);
+    expect(fmtMove({ ...inflation, change: 0.25 })).toBe("+0.25 pp");
+    expect(fmtMove({ ...inflation, change: 0 })).toBe("0.00 pp");
+    expect(quoteMove(spread)).toBe(0.05);
+    expect(fmtMove(null)).toBe("—");
+    expect(fmtMove({ unit: "percent", change: null, change_pct: null })).toBe("—");
   });
   it("abbreviates large amounts", () => {
     expect(fmtCompact(21_540_000_000)).toBe("21.54B");
