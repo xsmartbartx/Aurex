@@ -60,10 +60,13 @@ LICENSES: list[dict[str, Any]] = [
         "provider": "OECD",
         "data_class": "public",
         "terms_url": "https://www.oecd.org/en/about/terms-conditions.html",
-        "attribution": "Source: OECD, OECD Data Explorer. Statistics are shown unmodified; derived values are AUREX "
-        "calculations and not endorsed by the OECD.",
-        "notes": "Reuse, including commercial, with citation (CC BY 4.0). Third-party content is excluded. Figures "
-        "are revised.",
+        # The OECD asks for: OECD (year), (dataset name), (data source) DOI or URL (accessed on (date)).
+        "attribution": 'OECD ({year}), "Consumer price indices (CPIs, HICPs), COICOP 2018", "Consumer price indices '
+        '(CPIs, HICPs), COICOP 1999", "Monthly unemployment rates", "Quarterly real GDP growth - OECD countries", OECD '
+        "Data Explorer, https://data-explorer.oecd.org (accessed on {accessed}), CC BY 4.0. Adapted by AUREX; not an "
+        "official view of the OECD or its member countries.",
+        "notes": "Reuse, including commercial, with citation in the OECD's format, adaptations marked as such and no "
+        "use of the OECD logo (CC BY 4.0). Third-party content is excluded. Figures are revised.",
         **_OPEN,
     },
     {
