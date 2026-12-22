@@ -101,6 +101,34 @@ def test_flows_are_merged_and_values_carry_status_and_publication_estimates(tran
     assert unemployment.known_at == datetime(2024, 1, 31, tzinfo=UTC) + timedelta(days=90)
 
 
+def test_the_oecd_is_cited_in_its_required_format(transport, account):
+    transport(recorded())
+    run_dataset("oecd-macro")
+    with system_session() as session:
+        read = session.scalar(select(Dataset.last_success_at).where(Dataset.code == "oecd-macro"))
+    day = f"{read.day} {read:%B} {read.year}"
+
+    macro = account.get("/markets/macro", params={"date": "2024-06-01"}).json()["sources"]
+    listed = {d["code"]: d["license"] for d in account.get("/datalab/datasets").json()["items"]}
+    shown = [
+        next(s["attribution"] for s in macro if s["dataset"] == "oecd-macro"),
+        points(account.scope(), "OECD:CPI:JP").provenance.attribution,
+        listed["oecd-macro"]["attribution"],
+    ]
+    export = account.get("/markets/series/OECD:CPI:JP/export", params={"range": "MAX"}).text
+    assert len(set(shown)) == 1
+    citation = shown[0]
+    # OECD (year), (dataset name), (data source) DOI or URL (accessed on (date)), then the notice on adaptations.
+    assert citation.startswith(f'OECD ({read.year}), "Consumer price indices (CPIs, HICPs), COICOP 2018"')
+    assert f"OECD Data Explorer, https://data-explorer.oecd.org (accessed on {day}), CC BY 4.0." in citation
+    assert "Adapted by AUREX; not an official view of the OECD" in citation
+    assert f"(accessed on {day})" in export
+    assert "{" not in "".join(lic["attribution"] for lic in listed.values())  # every placeholder is filled in
+
+    assert access.cite("({year}, accessed on {accessed})", None) == "(year, accessed on date of import)"
+    assert access.cite("Source: Eurostat.", read) == "Source: Eurostat."
+
+
 def test_later_runs_fetch_a_window_and_an_added_economy_its_full_history(transport):
     transport(recorded(every_area()))
     run_dataset("oecd-macro")

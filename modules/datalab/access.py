@@ -111,13 +111,20 @@ def _authorize(session: Session, scope: Scope, dataset_id: UUID, channel: Channe
     return dataset, lic
 
 
+def cite(text: str, accessed: datetime | None) -> str:
+    """An attribution with ``{year}`` and ``{accessed}`` filled in from the last import, for providers whose required
+    citation names the day the data was read. Without an import the text says what will stand there."""
+    day = f"{accessed.day} {accessed:%B} {accessed.year}" if accessed else "date of import"
+    return text.replace("{year}", str(accessed.year) if accessed else "year").replace("{accessed}", day)
+
+
 def provenance(dataset: Dataset, lic: LicenseRecord) -> Provenance:
     return Provenance(
         dataset=dataset.code,
         dataset_name=dataset.name,
         provider=dataset.provider,
         license_class=lic.data_class,
-        attribution=lic.attribution,
+        attribution=cite(lic.attribution, dataset.last_success_at),
         terms_url=lic.terms_url,
         freshness_class=dataset.freshness_class,
         delay_minutes=lic.required_delay_minutes,
@@ -467,7 +474,7 @@ def _document_out(doc: Document, catalog: dict, entity_name: str | None = None) 
         private=doc.tenant_id is not None,
         dataset=dataset.code,
         license_class=lic.data_class,
-        attribution=lic.attribution,
+        attribution=cite(lic.attribution, dataset.last_success_at),
         meta=doc.meta,
     )
 
@@ -630,6 +637,7 @@ def list_datasets(session: Session, scope: Scope) -> list[DatasetOut]:
             }
         )
         item.status = effective_status(dataset)
+        item.license.attribution = cite(lic.attribution, dataset.last_success_at)
         out.append(item)
     return out
 

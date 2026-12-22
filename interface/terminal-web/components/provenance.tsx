@@ -42,14 +42,17 @@ export function ProvenanceLine({ provenance, asOf }: { provenance: Provenance; a
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-faint">
       <FreshnessBadge freshness={provenance.freshness_class} delay={provenance.delay_minutes} />
       <StatusBadge status={provenance.status} />
-      <span title={provenance.attribution} className="truncate">
-        {provenance.attribution}
-      </span>
+      <span className="min-w-0 break-words">{provenance.attribution}</span>
       <span className="num whitespace-nowrap">
         {asOf ? `as known ${fmtDate(asOf)}` : `latest ${fmtDate(provenance.latest_ref_time)}`} · imported{" "}
         {fmtAge(provenance.last_success_at)}
       </span>
-      <span className="whitespace-nowrap">license: {provenance.license_class.replaceAll("_", " ")}</span>
+      <span className="whitespace-nowrap">
+        license: {provenance.license_class.replaceAll("_", " ")}
+        {provenance.terms_url && (
+          <> · <a href={provenance.terms_url} target="_blank" rel="noreferrer" className="underline hover:text-fg">terms</a></>
+        )}
+      </span>
     </div>
   );
 }
