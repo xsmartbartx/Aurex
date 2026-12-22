@@ -3,7 +3,9 @@
 import { Download, Pin, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { api, API, describeError } from "@/lib/api";
-import { fmtDate, fmtNumber, fmtPct, fmtPrice, fmtRatioPct, fmtSigned, tone, TYPE_LABEL } from "@/lib/format";
+import {
+  fmtDate, fmtMove, fmtNumber, fmtPct, fmtPoints, fmtPrice, fmtRatioPct, fmtSigned, isLevel, quoteMove, tone, TYPE_LABEL,
+} from "@/lib/format";
 import { useApi, useDebounced, useStored } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
 import type { ChartData, InstrumentDetail, SearchHit, Watchlist } from "@/lib/types";
@@ -40,7 +42,8 @@ export function InstrumentHeader({ detail }: { detail: InstrumentDetail }) {
         <div className="flex items-baseline gap-3">
           <span className="num text-[22px] leading-none font-semibold">{fmtPrice(quote.last)}</span>
           <span className={cx("num text-[13px]", tone(quote.change))}>
-            {fmtSigned(quote.change, Math.abs(quote.last ?? 0) < 10 ? 4 : 2)} ({fmtPct(quote.change_pct)})
+            {isLevel(quote.unit) ? fmtMove(quote)
+              : `${fmtSigned(quote.change, Math.abs(quote.last ?? 0) < 10 ? 4 : 2)} (${fmtPct(quote.change_pct)})`}
           </span>
           <span className="text-[11px] text-faint">
             {quote.unit} · {fmtDate(quote.ref_time)}
@@ -51,14 +54,17 @@ export function InstrumentHeader({ detail }: { detail: InstrumentDetail }) {
   );
 }
 
-/** Rates, yields and spreads are levels: a percentage return on them means nothing (a spread can cross zero). */
-const LEVEL_KINDS = new Set(["rate", "yield"]);
-const levelDelta = (first?: number | null, last?: number | null) =>
-  first === null || first === undefined || last === null || last === undefined ? null : last - first;
-const levelChangeBp = (first?: number | null, last?: number | null) => {
-  const delta = levelDelta(first, last);
-  return delta === null ? fmtSigned(null) : `${fmtSigned(delta * 100, 0)} bp`;
-};
+/** Change of a level over the chart's range: basis points for rates and yields, percentage points for macro figures. */
+export function LevelChange({ data }: { data: ChartData }) {
+  const { first, last } = data.summary;
+  const delta = first === null || first === undefined || last === null || last === undefined ? null : last - first;
+  const macro = data.series.kind === "macro";
+  return (
+    <Stat label={`Change ${data.range}`} className={tone(delta)}
+          value={macro || delta === null ? fmtPoints(delta) : `${fmtSigned(delta * 100, 0)} bp`}
+          title={`Change in the level over the visible range, in ${macro ? "percentage" : "basis"} points`} />
+  );
+}
 
 /** Chart with interval, range and indicator controls. Every figure below it comes from the engine. */
 export function ChartView({ symbol, compact = false }: { symbol: string; compact?: boolean }) {
@@ -135,16 +141,14 @@ export function ChartView({ symbol, compact = false }: { symbol: string; compact
           </div>
           {data && (
             <div className="shrink-0 border-t border-line">
-              {!compact && LEVEL_KINDS.has(data.series.kind) && (
+              {!compact && isLevel(data.series.unit) && (
                 <div className="grid grid-cols-3 gap-x-4 gap-y-2 px-4 py-2.5 sm:grid-cols-6">
-                  <Stat label={`Change ${data.range}`} value={levelChangeBp(data.summary.first, data.summary.last)}
-                        className={tone(levelDelta(data.summary.first, data.summary.last))}
-                        title="Change in the level over the visible range, in basis points" />
+                  <LevelChange data={data} />
                   <Stat label="High" value={fmtPrice(data.summary.high)} />
                   <Stat label="Low" value={fmtPrice(data.summary.low)} />
                 </div>
               )}
-              {!compact && !LEVEL_KINDS.has(data.series.kind) && (
+              {!compact && !isLevel(data.series.unit) && (
                 <div className="grid grid-cols-3 gap-x-4 gap-y-2 px-4 py-2.5 sm:grid-cols-6">
                   <Stat label={`Return ${data.range}`} value={fmtRatioPct(data.summary.total_return)}
                         className={tone(data.summary.total_return)} />
@@ -277,8 +281,8 @@ export function WatchlistView({ activeSymbol, onSelect }: { activeSymbol?: strin
                       <div className="text-[9.5px] tracking-wide text-demo uppercase">demo</div>
                     )}
                   </td>
-                  <td className={cx("num w-16 py-1.5 pr-2 text-right", tone(item.quote?.change_pct))}>
-                    {item.quote ? fmtPct(item.quote.change_pct) : ""}
+                  <td className={cx("num w-20 py-1.5 pr-2 text-right whitespace-nowrap", tone(quoteMove(item.quote)))}>
+                    {item.quote ? fmtMove(item.quote) : ""}
                   </td>
                   {canEdit && (
                     <td className="w-12 pr-1.5 text-right opacity-0 group-hover:opacity-100 focus-within:opacity-100">

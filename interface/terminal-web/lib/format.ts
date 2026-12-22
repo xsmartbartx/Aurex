@@ -31,6 +31,30 @@ export function fmtRatioPct(value: number | null | undefined, digits = 2): strin
   return value === null || value === undefined ? DASH : fmtPct(value * 100, digits);
 }
 
+/** Rates, yields, spreads and macro indicators are percentages already: their change is a difference in points. A
+ * percentage of a percentage misleads, and means nothing for a level that can cross zero. */
+export function isLevel(unit: string | null | undefined): boolean {
+  return unit === "percent" || unit === "percentage points";
+}
+
+type Move = { unit: string; change: number | null; change_pct: number | null };
+
+/** How far a quote moved: in points for a level, in percent for a price. */
+export function quoteMove(quote: Move | null | undefined): number | null {
+  if (!quote) return null;
+  return isLevel(quote.unit) ? quote.change : quote.change_pct;
+}
+
+export function fmtMove(quote: Move | null | undefined): string {
+  return quote && isLevel(quote.unit) ? fmtPoints(quote.change) : fmtPct(quoteMove(quote));
+}
+
+/** "+0.25 pp", with a third decimal for small moves: a yield often moves by less than a basis point. */
+export function fmtPoints(value: number | null | undefined): string {
+  if (value === null || value === undefined) return DASH;
+  return `${fmtSigned(value, value !== 0 && Math.abs(value) < 0.1 ? 3 : 2)} pp`;
+}
+
 export function fmtCompact(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return DASH;
   const abs = Math.abs(value);

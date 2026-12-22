@@ -8,7 +8,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
-import { fmtAge, fmtPct, fmtPrice, tone, TYPE_LABEL } from "@/lib/format";
+import { fmtAge, fmtMove, fmtPrice, quoteMove, tone, TYPE_LABEL } from "@/lib/format";
 import { useApi, useDebounced, useHotkeys } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
 import type { Dataset, Notification, SearchHit } from "@/lib/types";
@@ -317,8 +317,8 @@ function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void 
             <span className="min-w-0 flex-1 truncate text-dim">{instrument.name}</span>
             <Badge>{TYPE_LABEL[instrument.type] ?? instrument.type}</Badge>
             {quote ? (
-              <span className="num w-32 shrink-0 text-right">
-                {fmtPrice(quote.last)} <span className={tone(quote.change_pct)}>{fmtPct(quote.change_pct)}</span>
+              <span className="num w-32 shrink-0 text-right whitespace-nowrap">
+                {fmtPrice(quote.last)} <span className={tone(quoteMove(quote))}>{fmtMove(quote)}</span>
               </span>
             ) : (
               <span className="w-32 shrink-0 text-right text-[10.5px] text-faint">no price data</span>
