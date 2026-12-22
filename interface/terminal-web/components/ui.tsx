@@ -160,7 +160,7 @@ export function ErrorNote({ error, onRetry }: { error: unknown; onRetry?: () => 
 
 export function Skeleton({ rows = 4 }: { rows?: number }) {
   return (
-    <div className="space-y-2 p-3" aria-busy="true" aria-label="Loading">
+    <div className="space-y-2 p-3" role="status" aria-busy="true" aria-label="Loading">
       {Array.from({ length: rows }, (_, index) => (
         <div key={index} className="skeleton h-4" style={{ width: `${88 - ((index * 17) % 40)}%` }} />
       ))}
