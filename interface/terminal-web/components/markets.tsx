@@ -59,9 +59,10 @@ export function LevelChange({ data }: { data: ChartData }) {
   const { first, last } = data.summary;
   const delta = first === null || first === undefined || last === null || last === undefined ? null : last - first;
   const macro = data.series.kind === "macro";
+  const bp = delta === null ? 0 : Number((delta * 100).toFixed(Math.abs(delta) < 0.01 ? 1 : 0)); // 0.4 bp is a move too
   return (
-    <Stat label={`Change ${data.range}`} className={tone(delta)}
-          value={macro || delta === null ? fmtPoints(delta) : `${fmtSigned(delta * 100, 0)} bp`}
+    <Stat label={`Change ${data.range}`} className={tone(macro ? delta : bp)}
+          value={macro || delta === null ? fmtPoints(delta) : `${fmtSigned(bp, Number.isInteger(bp) ? 0 : 1)} bp`}
           title={`Change in the level over the visible range, in ${macro ? "percentage" : "basis"} points`} />
   );
 }

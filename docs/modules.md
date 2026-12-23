@@ -25,6 +25,17 @@ Questions are stored as answer records and run by the worker. Six agents with al
 offline evidence engine or the model engine writes; the verifier checks every statement. Also document
 search and upload (screened), company fundamentals, and theses monitored after each import.
 
+Company comparison (`GET /intelligence/companies/compare?basis=&date=`, history of one figure at
+`/compare/{metric}?company=&years=`) is computed on each request from the facts filed by the chosen day:
+- `latest` is the last 12 months: the last fiscal year, plus the part of the next one reported so far, less the
+  same part of the year before. Each of the three must be reported under one concept. `annual` is the last
+  fiscal year. Earnings per share and 3-year growth exist only for fiscal years.
+- 12-month totals that a company gives in its 10-Q are not fiscal years. A year that ends in the first days of
+  January carries the number of the year before.
+- A sum without one of its reported parts, a ratio to negative equity and growth from a loss or across a missing
+  year are gaps, never estimates.
+- Figures repeated in proxy and information statements (schedules 14A and 14C) are not used.
+
 ### Portfolio (`modules/portfolio`)
 Virtual portfolios and transactions (manual or CSV), average-cost accounting, valuation in a base currency
 with ECB rates, time-weighted return, benchmark, exposures, concentration, limits, scenarios.

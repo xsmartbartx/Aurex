@@ -1,5 +1,6 @@
 """AUREX Intelligence endpoints: questions with evidence, documents, company fundamentals, theses."""
 
+from datetime import date as date_type
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -12,7 +13,7 @@ from core.db import system_session, tenant_session
 from core.errors import ValidationFailure
 from interface.api.deps import DbDep, ScopeDep
 from modules.datalab import access
-from modules.intelligence import service
+from modules.intelligence import comparison, service
 from modules.intelligence.tools import AGENTS
 from modules.validation import Strict, clean_text
 from pipelines import jobs
@@ -184,6 +185,25 @@ def companies(
     limit: Annotated[int, Query(ge=1, le=100)] = 40,
 ) -> dict:
     return {"items": access.find_entities(db, scope, tracked=tracked, query=clean_text(q, max_len=80), limit=limit)}
+
+
+@router.get("/companies/compare")
+def compare_companies(
+    scope: ScopeDep, db: DbDep, basis: Literal["latest", "annual"] = "latest", date: date_type | None = None
+) -> dict[str, Any]:
+    return comparison.compare(db, scope, basis=basis, on=date)
+
+
+@router.get("/companies/compare/{metric}")
+def company_history(
+    metric: str,
+    scope: ScopeDep,
+    db: DbDep,
+    company: Annotated[list[UUID], Query(max_length=comparison.MAX_CHART_COMPANIES)],
+    years: int = 10,
+    date: date_type | None = None,
+) -> dict[str, Any]:
+    return comparison.history(db, scope, clean_text(metric, max_len=40), company, years=years, on=date)
 
 
 @router.get("/companies/{entity_id}/fundamentals")

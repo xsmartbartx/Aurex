@@ -8,7 +8,7 @@ without provenance.
 from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import Text, and_, case, cast, func, literal, or_, select, text
@@ -433,26 +433,53 @@ def find_entities(
     return [EntityOut.model_validate(r) for r in session.scalars(stmt.order_by(Entity.name).limit(limit))]
 
 
+def _facts_known(columns: Sequence[Any], entity_ids: Sequence[UUID], catalog: dict, as_of: date | None):
+    """For each company, concept and period, the value filed last by ``as_of``. Proxy and information statements
+    (schedules 14A and 14C) are left out: they repeat a few figures, often rounded, and are not financial statements."""
+    period = (Fact.entity_id, Fact.concept, Fact.unit, Fact.period_start, Fact.period_end)
+    stmt = (
+        select(*columns)
+        .where(
+            Fact.entity_id.in_(entity_ids),
+            Fact.dataset_id.in_(catalog),
+            or_(Fact.form.is_(None), Fact.form.not_like("%14_")),
+        )
+        .distinct(*period)
+        .order_by(*period, Fact.filed_at.desc())
+    )
+    return stmt.where(Fact.filed_at <= as_of) if as_of is not None else stmt
+
+
 def entity_facts(
     session: Session, scope: Scope, entity_id: UUID, *, as_of: date | None = None, channel: Channel | None = None
 ) -> tuple[list[FactOut], Provenance | None]:
-    """Reported facts as known on ``as_of``: for each concept and period, the most recently filed value."""
+    """Reported facts of one company as known on ``as_of``."""
     channel = channel or channel_for(scope)
     catalog = allowed(session, scope, channel)
-    stmt = (
-        select(Fact)
-        .where(Fact.entity_id == entity_id, Fact.dataset_id.in_(catalog))
-        .distinct(Fact.concept, Fact.unit, Fact.period_start, Fact.period_end)
-        .order_by(Fact.concept, Fact.unit, Fact.period_start, Fact.period_end, Fact.filed_at.desc())
-    )
-    if as_of is not None:
-        stmt = stmt.where(Fact.filed_at <= as_of)
-    rows = list(session.scalars(stmt))
+    rows = list(session.scalars(_facts_known([Fact], [entity_id], catalog, as_of)))
     if not rows:
         return [], None
     dataset, lic = catalog[rows[0].dataset_id]
     count_usage(session, scope, dataset.id, channel)
     return [FactOut.model_validate(r) for r in rows], provenance(dataset, lic)
+
+
+def facts_by_entity(
+    session: Session, scope: Scope, entity_ids: Sequence[UUID], *, as_of: date | None = None
+) -> dict[UUID, tuple[list[dict[str, Any]], Provenance]]:
+    """Reported facts of several companies in one read. Companies without a visible fact are absent."""
+    channel = channel_for(scope)
+    catalog = allowed(session, scope, channel)
+    names = ("id", "concept", "unit", "value", "period_start", "period_end", "form", "accession", "filed_at")
+    columns = [Fact.entity_id, Fact.dataset_id, *(getattr(Fact, n) for n in names)]
+    grouped: dict[UUID, tuple[list[dict[str, Any]], Provenance]] = {}
+    sources: dict[UUID, Provenance] = {}
+    for entity_id, dataset_id, *values in session.execute(_facts_known(columns, entity_ids, catalog, as_of)):
+        if dataset_id not in sources:
+            sources[dataset_id] = provenance(*catalog[dataset_id])
+            count_usage(session, scope, dataset_id, channel)
+        grouped.setdefault(entity_id, ([], sources[dataset_id]))[0].append(dict(zip(names, values, strict=True)))
+    return grouped
 
 
 # --- Documents ------------------------------------------------------------------------------------

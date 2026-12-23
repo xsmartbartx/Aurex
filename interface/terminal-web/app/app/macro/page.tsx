@@ -8,7 +8,7 @@ import { ProvenanceLine } from "@/components/provenance";
 import { Button, cx, Empty, ErrorNote, Input, Panel, Skeleton, Tabs } from "@/components/ui";
 import { fmtSigned } from "@/lib/format";
 import { useApi, useStored } from "@/lib/hooks";
-import { columnScale, fmtPeriod, SLOT_COLORS, type Slots, type Sort, sortAreas, toggleSlot } from "@/lib/macro";
+import { columnScale, fmtPeriod, SLOT_COLORS, type Slots, type Sort, sortRows, toggleSlot } from "@/lib/macro";
 import type { Macro, MacroHistory, MacroIndicator, MacroValue } from "@/lib/types";
 
 const YEARS = [5, 10, 25] as const;
@@ -153,7 +153,7 @@ export default function MacroPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {sortAreas(data.areas, sort).map((area) => {
+                  {sortRows(data.areas, sort).map((area) => {
                     const slot = slots.indexOf(area.key);
                     return (
                       <tr key={area.key} className="border-b border-line hover:bg-raised">

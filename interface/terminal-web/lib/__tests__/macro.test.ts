@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { columnScale, fmtPeriod, sortAreas, toggleSlot } from "../macro";
+import { columnScale, fmtPeriod, sortRows, toggleSlot } from "../macro";
 import type { MacroArea } from "../types";
 
 const area = (key: string, value: number | null): MacroArea => ({
@@ -31,9 +31,9 @@ describe("macro comparison", () => {
 
   it("sorts missing values last both ways", () => {
     const areas = [area("A", null), area("B", 1), area("C", 3)];
-    expect(sortAreas(areas, { key: "gdp", descending: true }).map((a) => a.key)).toEqual(["C", "B", "A"]);
-    expect(sortAreas(areas, { key: "gdp", descending: false }).map((a) => a.key)).toEqual(["B", "C", "A"]);
-    expect(sortAreas(areas, null)).toBe(areas);
+    expect(sortRows(areas, { key: "gdp", descending: true }).map((a) => a.key)).toEqual(["C", "B", "A"]);
+    expect(sortRows(areas, { key: "gdp", descending: false }).map((a) => a.key)).toEqual(["B", "C", "A"]);
+    expect(sortRows(areas, null)).toBe(areas);
   });
 
   it("scales a column from its lowest to its highest value", () => {

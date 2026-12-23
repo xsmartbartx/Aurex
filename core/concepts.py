@@ -2,13 +2,21 @@
 
 # Reported concepts the financial engine uses. Alternatives are listed in order of preference.
 CONCEPTS: dict[str, tuple[str, ...]] = {
-    "revenue": ("RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet"),
+    "revenue": (
+        "RevenueFromContractWithCustomerExcludingAssessedTax",
+        "Revenues",
+        "SalesRevenueNet",
+        "RevenuesNetOfInterestExpense",  # banks
+    ),
     "cost_of_revenue": ("CostOfRevenue", "CostOfGoodsAndServicesSold"),
     "gross_profit": ("GrossProfit",),
     "operating_income": ("OperatingIncomeLoss",),
     "net_income": ("NetIncomeLoss",),
     "eps_diluted": ("EarningsPerShareDiluted",),
-    "rd_expense": ("ResearchAndDevelopmentExpense",),
+    "rd_expense": (
+        "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost",
+        "ResearchAndDevelopmentExpense",
+    ),
     "interest_expense": ("InterestExpense", "InterestExpenseNonoperating"),
     "income_tax": ("IncomeTaxExpenseBenefit",),
     "assets": ("Assets",),
@@ -17,11 +25,11 @@ CONCEPTS: dict[str, tuple[str, ...]] = {
     "liabilities_current": ("LiabilitiesCurrent",),
     "equity": ("StockholdersEquity",),
     "cash": ("CashAndCashEquivalentsAtCarryingValue",),
-    "debt_long_term": ("LongTermDebtNoncurrent", "LongTermDebt"),
+    "debt_long_term": ("LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations", "LongTermDebt"),
     "debt_current": ("LongTermDebtCurrent", "DebtCurrent"),
     "operating_cash_flow": ("NetCashProvidedByUsedInOperatingActivities",),
-    "capex": ("PaymentsToAcquirePropertyPlantAndEquipment",),
-    "dividends_paid": ("PaymentsOfDividends",),
+    "capex": ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"),
+    "dividends_paid": ("PaymentsOfDividends", "PaymentsOfDividendsCommonStock", "PaymentsOfOrdinaryDividends"),
     "buybacks": ("PaymentsForRepurchaseOfCommonStock",),
     "shares_diluted": ("WeightedAverageNumberOfDilutedSharesOutstanding",),
 }

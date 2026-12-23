@@ -35,6 +35,10 @@ RATIO_LABEL = {
     "interest_coverage": "Interest coverage",
     "return_on_equity": "Return on equity",
     "current_ratio": "Current ratio",
+    "return_on_assets": "Return on assets",
+    "rd_to_revenue": "R&D to revenue",
+    "capex_to_revenue": "Capital expenditure to revenue",
+    "shareholder_returns": "Dividends and buybacks",
 }
 
 AGENTS: dict[str, AgentSpec] = {

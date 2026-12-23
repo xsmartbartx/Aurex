@@ -7,7 +7,7 @@ Pure functions only. The engine reads nothing and writes nothing; callers pass v
 from dataclasses import dataclass, field
 from typing import Any
 
-ENGINE_VERSION = "1.0.0"
+ENGINE_VERSION = "1.1.0"
 
 
 @dataclass(frozen=True)
