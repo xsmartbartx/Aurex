@@ -6,7 +6,7 @@ import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { AnswerView, DocumentReader, DocumentRow, type DocumentItem } from "@/components/intelligence";
 import { Badge, Button, cx, Empty, ErrorNote, Field, Input, Locked, Modal, Panel, Skeleton, Tabs } from "@/components/ui";
 import { api, describeError } from "@/lib/api";
-import { fmtCompact, fmtDate, fmtDateTime, fmtNumber, fmtPrice } from "@/lib/format";
+import { fmtDate, fmtDateTime, fmtFigure, fmtNumber, fmtPrice } from "@/lib/format";
 import { useApi, useDebounced } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
 import type { Entity } from "@/lib/types";
@@ -254,20 +254,13 @@ type Fundamentals = {
 const ITEM_ORDER = ["revenue", "gross_profit", "operating_income", "net_income", "eps_diluted", "operating_cash_flow",
   "capex", "cash", "debt_long_term", "debt_current", "equity", "assets", "liabilities", "interest_expense"];
 const RATIO_ORDER = ["revenue_growth", "gross_margin", "operating_margin", "net_margin", "free_cash_flow", "fcf_margin",
-  "total_debt", "net_debt", "debt_to_equity", "interest_coverage", "return_on_equity", "current_ratio"];
-
-function cell(value: number | undefined, unit: string | undefined): string {
-  if (value === undefined) return "—";
-  if (unit === "percent") return `${fmtNumber(value, 1)}%`;
-  if (unit === "ratio") return `${fmtNumber(value, 2)}x`;
-  if (unit === "USD/shares") return fmtNumber(value, 2);
-  return fmtCompact(value);
-}
+  "capex_to_revenue", "shareholder_returns", "total_debt", "net_debt", "debt_to_equity", "interest_coverage",
+  "return_on_equity", "return_on_assets", "rd_to_revenue", "current_ratio"];
 
 function Companies() {
   const { atLeast } = useSession();
   const [query, setQuery] = useState("");
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(useSearchParams().get("company"));
   const [cik, setCik] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const term = useDebounced(query.trim(), 250);
@@ -341,7 +334,7 @@ function Companies() {
                         {detail.data!.years.map((y) => (
                           <td key={y.fiscal_year} className="num pr-2 text-right text-fg"
                               title={y.items[key] ? `Filed ${y.items[key].filed_at} · ${y.items[key].accession}` : "Not reported"}>
-                            {cell(y.items[key]?.value, y.items[key]?.unit)}
+                            {fmtFigure(y.items[key]?.value, y.items[key]?.unit)}
                           </td>
                         ))}
                       </tr>
@@ -353,7 +346,7 @@ function Companies() {
                         <td className="py-1 text-dim">{detail.data!.years.find((y) => y.ratios[key])!.ratios[key].label}</td>
                         {detail.data!.years.map((y) => (
                           <td key={y.fiscal_year} className="num pr-2 text-right text-fg" title={y.ratios[key]?.definition}>
-                            {cell(y.ratios[key]?.value, y.ratios[key]?.unit)}
+                            {fmtFigure(y.ratios[key]?.value, y.ratios[key]?.unit)}
                           </td>
                         ))}
                       </tr>

@@ -147,7 +147,9 @@ export function Sparkline({ values, width = 72, height = 20 }: { values: number[
 export type LineSeries = { name: string; color?: string; points: { t: string; v: number }[] };
 
 /** Several lines on one scale (portfolio against benchmark, equity curves). */
-export function LineChart({ series, percent = false }: { series: LineSeries[]; percent?: boolean }) {
+export function LineChart({ series, percent = false, format }: {
+  series: LineSeries[]; percent?: boolean; format?: (value: number) => string; // keep `format` stable between renders
+}) {
   const container = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!container.current) return;
@@ -158,7 +160,7 @@ export function LineChart({ series, percent = false }: { series: LineSeries[]; p
       grid: { vertLines: { color: COLORS.grid }, horzLines: { color: COLORS.grid } },
       rightPriceScale: { borderColor: COLORS.border },
       timeScale: { borderColor: COLORS.border },
-      localization: { locale: "en-GB", ...(percent ? { priceFormatter: (v: number) => `${v.toFixed(1)}%` } : {}) },
+      localization: { locale: "en-GB", ...(format ? { priceFormatter: format } : percent ? { priceFormatter: (v: number) => `${v.toFixed(1)}%` } : {}) },
     });
     const palette = [COLORS.line, COLORS.overlays[0], COLORS.overlays[1], COLORS.overlays[2]];
     series.forEach((line, index) => {
@@ -169,6 +171,6 @@ export function LineChart({ series, percent = false }: { series: LineSeries[]; p
     });
     chart.timeScale().fitContent();
     return () => chart.remove();
-  }, [series, percent]);
+  }, [series, percent, format]);
   return <div ref={container} className="h-full w-full" />;
 }

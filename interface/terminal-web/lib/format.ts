@@ -17,8 +17,8 @@ export function fmtPrice(value: number | null | undefined): string {
 
 export function fmtSigned(value: number | null | undefined, digits = 2): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return DASH;
-  const sign = value > 0 ? "+" : value < 0 ? "−" : "";
-  return sign + fmtNumber(Math.abs(value), digits);
+  const size = Number(Math.abs(value).toFixed(digits)); // what rounds to zero has no direction
+  return (size === 0 ? "" : value > 0 ? "+" : "−") + fmtNumber(size, digits);
 }
 
 export function fmtPct(value: number | null | undefined, digits = 2): string {
@@ -64,6 +64,16 @@ export function fmtCompact(value: number | null | undefined): string {
   if (abs >= 1e6) return `${sign}${(abs / 1e6).toFixed(1)}M`;
   if (abs >= 1e3) return `${sign}${(abs / 1e3).toFixed(1)}K`;
   return `${sign}${abs.toFixed(0)}`;
+}
+
+/** A figure from a company's statements in its own unit: "34.2%", "1.25x", "478.90B". Dollars need no label. */
+export function fmtFigure(value: number | null | undefined, unit = "USD"): string {
+  if (value === null || value === undefined) return DASH;
+  if (unit === "percent") return `${fmtNumber(value, 1).replace("-", "−")}%`;
+  if (unit === "ratio") return `${fmtNumber(value, 2).replace("-", "−")}x`;
+  const currency = unit.split("/")[0];
+  const amount = unit.endsWith("/shares") ? fmtNumber(value, 2).replace("-", "−") : fmtCompact(value);
+  return currency === "USD" || currency === "shares" ? amount : `${amount} ${currency}`;
 }
 
 export function tone(value: number | null | undefined): string {

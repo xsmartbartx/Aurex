@@ -258,6 +258,22 @@ export type Macro = {
   date: string; as_of: string | null; engine_version: string;
   indicators: MacroIndicator[]; areas: MacroArea[]; sources: Provenance[];
 };
+export type CompanyFigure = { value: number; unit: string; change: number | null; definition?: string };
+export type CompanyMetric = { key: string; name: string; group: string; definition: string };
+export type CompanyRow = {
+  id: string; name: string; ticker: string | null; industry: string | null; demonstration: boolean;
+  period_end: string; fiscal_year: number | null; filed_at: string; values: Record<string, CompanyFigure | null>;
+};
+export type CompanyComparison = {
+  date: string; basis: "latest" | "annual"; engine_version: string; groups: { key: string; name: string }[];
+  metrics: CompanyMetric[]; companies: CompanyRow[]; sources: Provenance[];
+};
+export type CompanyHistory = {
+  metric: string; name: string; definition: string; date: string;
+  series: { id: string; name: string; ticker: string | null; unit: string;
+    points: { t: string; v: number; fiscal_year: number }[] }[];
+  missing: { id: string; name: string }[]; sources: Provenance[];
+};
 export type MacroHistory = {
   indicator: string; name: string; unit: string; date: string; as_of: string | null;
   series: { area: string; name: string; series: string; points: { t: string; v: number }[] }[];
