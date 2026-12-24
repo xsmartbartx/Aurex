@@ -12,7 +12,7 @@ from modules.datalab.models import Dataset, LicenseRecord
 
 # Config keys that list what a dataset loads. A new release replaces them in existing datasets, so a series
 # added to the catalog is loaded after the next deployment.
-CATALOG_OWNED = ("series", "areas", "indicators", "tenors", "spreads")
+CATALOG_OWNED = ("series", "areas", "indicators", "tenors", "spreads", "successors")
 
 _OPEN = {
     "allow_display": True,
@@ -495,9 +495,12 @@ DATASETS: list[dict[str, Any]] = [
                 "0001326801",
                 "0001318605",
                 "0000019617",
-                "0000034088",
+                "0002115436",
                 "0000200406",
             ],
+            # A company that reorganized under a new holding company files under a new number. Both are one company
+            # here, with the history of the former registrant. Add a pair only after reading the Form 8-K12B.
+            "successors": {"0000034088": "0002115436"},  # Exxon Mobil Corp -> ExxonMobil Holdings Corp, 2026-07-01
         },
         "description": "Filings (10-K, 10-Q, 8-K) and XBRL facts for tracked companies, per company.",
     },

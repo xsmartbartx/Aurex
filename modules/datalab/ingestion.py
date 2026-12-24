@@ -11,9 +11,9 @@ from typing import Any
 from uuid import UUID
 
 from pydantic import ValidationError as PydanticValidationError
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, exists, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from core.canonical import Batch
 from core.db import system_session
@@ -157,11 +157,37 @@ class _Stored:
     new_document_ids: list[UUID]
 
 
+def _continue_as(session: Session, former_key: str, key: str) -> None:
+    """Let a company go on under a new key. Its record keeps its id, so links to it still work, and takes over what
+    was already stored under the new key."""
+    former = session.scalar(select(Entity).where(Entity.key == former_key))
+    if former is None:
+        return  # done by an earlier run, or never tracked under the former key
+    if (newer := session.scalar(select(Entity).where(Entity.key == key))) is not None:
+        for model in (Document, CalendarEvent, Instrument):
+            session.execute(update(model).where(model.entity_id == newer.id).values(entity_id=former.id))
+        twin = aliased(Fact)
+        same = [getattr(twin, name) == getattr(Fact, name) for name in ("concept", "unit", "period_end", "accession")]
+        same.append(twin.period_start.is_not_distinct_from(Fact.period_start))
+        session.execute(
+            update(Fact)
+            .where(Fact.entity_id == newer.id, ~exists().where(twin.entity_id == former.id, *same))
+            .values(entity_id=former.id)
+            .execution_options(synchronize_session=False)
+        )
+        session.execute(delete(Entity).where(Entity.id == newer.id))  # with the facts both already had
+    session.execute(update(Entity).where(Entity.id == former.id).values(key=key))
+    log("datalab", "entity.continued", former=former_key, key=key)
+
+
 def _store(session: Session, dataset: Dataset, run_id: UUID, batch: Batch, screen: Screen | None) -> _Stored:
     stored: dict[str, int] = {}
 
     # Entities
-    for rows in _chunks([e.model_dump() | {"dataset_id": dataset.id} for e in batch.entities]):
+    for entity in batch.entities:
+        for former_key in entity.replaces:
+            _continue_as(session, former_key, entity.key)
+    for rows in _chunks([e.model_dump(exclude={"replaces"}) | {"dataset_id": dataset.id} for e in batch.entities]):
         stmt = pg_insert(Entity).values(rows)
         ex = stmt.excluded
         session.execute(

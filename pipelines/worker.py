@@ -129,10 +129,11 @@ def schedule_due() -> int:
                         )
                     )
                 )
-                never = set(dataset.config.get("default_ciks", [])) - set(
+                successors = dataset.config.get("successors", {})
+                never = {successors.get(cik, cik) for cik in dataset.config.get("default_ciks", [])} - set(
                     session.scalars(select(Entity.cik).where(Entity.tracked.is_(True), Entity.cik.isnot(None)))
                 )
-                for cik in sorted(tracked | never):
+                for cik in sorted({successors.get(cik, cik) for cik in tracked} | never):
                     queued += (
                         jobs.enqueue(session, "ingest.company", {"cik": cik}, dedupe_key=f"company:{cik}") is not None
                     )

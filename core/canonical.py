@@ -30,6 +30,7 @@ class EntityIn(_In):
     sector: str | None = Field(default=None, max_length=120)
     industry: str | None = Field(default=None, max_length=160)
     meta: dict[str, Any] = Field(default_factory=dict)
+    replaces: list[str] = Field(default_factory=list)  # keys this company had before, e.g. of its former registrant
 
 
 class InstrumentIn(_In):

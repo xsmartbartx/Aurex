@@ -155,12 +155,22 @@ def _when(accepted: str, filed: str) -> datetime:
         return datetime.combine(date.fromisoformat(filed), time(0, tzinfo=UTC))
 
 
+def _submissions(cik: str) -> _Submissions:
+    return validate(_Submissions, _json(f"https://data.sec.gov/submissions/CIK{cik}.json"), what="SEC submissions")
+
+
 def fetch_company(config: dict[str, Any], since: date | None) -> Batch:
-    """Profile, recent filings and reported facts for one company (``config['cik']``)."""
+    """Profile, recent filings and reported facts for one company (``config['cik']``).
+
+    ``config['successors']`` maps a former registrant to the one that took its place. The two are one company: it
+    carries the number, name and ticker of the successor, and the filings and facts of both.
+    """
+    successors = config.get("successors") or {}
     cik = cik10(config["cik"])
+    cik = successors.get(cik, cik)
+    former = sorted(old for old, new in successors.items() if new == cik)
     key = f"cik:{cik}"
-    sub = validate(_Submissions, _json(f"https://data.sec.gov/submissions/CIK{cik}.json"), what="SEC submissions")
-    recent = sub.filings.recent
+    sub = _submissions(cik)
     ticker = sub.tickers[0].upper() if sub.tickers else None
     batch = Batch(
         entities=[
@@ -172,17 +182,29 @@ def fetch_company(config: dict[str, Any], since: date | None) -> Batch:
                 country="US",
                 industry=sub.sicDescription[:160] or None,
                 meta={"sic": sub.sic},
+                replaces=[f"cik:{old}" for old in former],
             )
         ]
     )
+    registrants = [(cik, sub), *((old, _submissions(old)) for old in former)]
+    for number, submissions in registrants:
+        _filings(batch, number, submissions, key, config, since)
+        batch.facts += _facts(number, key)
+    return batch
+
+
+def _filings(batch: Batch, cik: str, sub: _Submissions, key: str, config: dict[str, Any], since: date | None) -> None:
+    """Add the recent filings of one registrant, up to the limits for the whole company."""
+    recent = sub.filings.recent
     max_filings = int(config.get("max_filings", 40))
     max_bodies = int(config.get("max_bodies", 3))
     known = config.get("known_documents") or set()
-    candidates = 0
+    listed = {document.key for document in batch.documents}
+    candidates = sum(document.doc_type in BODY_FORMS for document in batch.documents)
     for i, accession in enumerate(recent.accessionNumber):
         form = recent.form[i]
-        if form not in FORMS or len(batch.documents) >= max_filings:
-            continue
+        if form not in FORMS or len(batch.documents) >= max_filings or accession in listed:
+            continue  # one filing can name both registrants
         filed = recent.filingDate[i]
         published = _when(recent.acceptanceDateTime[i] if i < len(recent.acceptanceDateTime) else "", filed)
         if since and published.date() < since:
@@ -219,8 +241,6 @@ def fetch_company(config: dict[str, Any], since: date | None) -> Batch:
                 meta={"form": form},
             )
         )
-    batch.facts = _facts(cik, key)
-    return batch
 
 
 def _facts(cik: str, key: str) -> list[FactIn]:
