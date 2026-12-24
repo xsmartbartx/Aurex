@@ -20,7 +20,7 @@ from security import mfa, nexora_plans
 from security.models import NexoraOrgPlan, Tenant, User
 from tests.conftest import PASSWORD
 from tests.test_nexora_sso import SECRET as SSO_SECRET
-from tests.test_nexora_sso import follow, link
+from tests.test_nexora_sso import follow
 
 SECRET = "p" * 48  # a test value; low entropy on purpose, so secret scanners stay quiet
 
@@ -61,7 +61,7 @@ def push(org_id: str, plan: str, *, at: int | None = None, secret: str = SECRET,
 
 
 def sign_in(email: str, org_id: str, role: str = "admin", **claims) -> TestClient:
-    client, where = follow(link(email=email, org=org_id, role=role, orgName="Acme", **claims))
+    client, where = follow({"email": email, "org": org_id, "role": role, "orgName": "Acme", **claims})
     assert where.endswith("/app"), where
     return client
 
@@ -206,7 +206,7 @@ def test_with_two_factor_sign_in_the_link_waits_for_the_code(make_account):
     setup = account.post("/auth/mfa/setup").json()
     step = int(time.time()) // mfa.PERIOD
     account.post("/auth/mfa/enable", {"code": mfa.totp(setup["secret"], step)})
-    client, where = follow(link(email=account.email, org=org_id, role="admin"))
+    client, where = follow({"email": account.email, "org": org_id, "role": "admin"})
     assert linked_org(account.tenant_id) is None and plan_of(account) == "community"
     body = {"challenge": where.split("#mfa=", 1)[1], "code": mfa.totp(setup["secret"], step + 1)}
     assert client.post("/api/v1/auth/login/mfa", json=body).status_code == 200
@@ -227,9 +227,9 @@ def test_the_worker_pulls_at_start_and_then_on_schedule(monkeypatch, nexora):
 
 def test_only_an_administrator_links_and_never_a_personal_organization(make_account):
     account = make_account(plan="community")
-    client, _ = follow(link(sub="user_m", email=account.email, org=new_org(), role="viewer"))
-    follow(link(sub="user_m", email=account.email, org="personal_user_m", role="admin"))
-    follow(link(sub="user_m", email=account.email))
+    client, _ = follow({"sub": "user_m", "email": account.email, "org": new_org(), "role": "viewer"})
+    follow({"sub": "user_m", "email": account.email, "org": "personal_user_m", "role": "admin"})
+    follow({"sub": "user_m", "email": account.email})
     assert linked_org(account.tenant_id) is None
 
 
@@ -269,10 +269,10 @@ def test_the_organization_with_a_plan_replaces_one_without(make_account):
 def test_a_customer_gets_in_while_sign_up_is_closed(monkeypatch, nexora):
     monkeypatch.setattr(nexora, "allow_signup", False)
     org_id, email = new_org(), f"buyer.{uuid.uuid4().hex[:8]}@example.com"
-    _, where = follow(link(email=email, org=org_id, role="admin"))
+    _, where = follow({"email": email, "org": org_id, "role": "admin"})
     assert where.endswith("nexora_error=nexora_no_account")
     push(org_id, "pro")
-    _, where = follow(link(email=email, org=org_id, role="viewer"))
+    _, where = follow({"email": email, "org": org_id, "role": "viewer"})
     assert where.endswith("nexora_error=nexora_no_account")
     me = sign_in(email, org_id).get("/api/v1/auth/me").json()
     assert me["tenant"]["plan"] == "pro" and me["role"] == "owner"

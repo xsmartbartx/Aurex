@@ -138,17 +138,46 @@ def sign_in_options() -> dict:
 
 
 @router.get("/nexora")
-def sign_in_with_nexora(request: Request, token: str = "") -> RedirectResponse:
+def sign_in_with_nexora(request: Request, token: str = "", state: str | None = None) -> RedirectResponse:
     """The NEXORA account app sends signed-in NEXORA users here with a one-time link (security/nexora_sso.py).
 
     A browser navigation, so every outcome is a redirect: into the terminal, to the two-factor step (the challenge
     in the fragment, which never reaches a server or a log), or back to the sign-in page with the reason.
+
+    Without ``state`` nothing has started in this browser yet: the token is not used, and the browser goes to the
+    account app with a new state.
     """
     base = get_settings().public_url.rstrip("/")
+    if state is None and nexora_sso.enabled():
+        return _start_nexora_sign_in()
+    response = _finish_nexora_sign_in(request, base, token, state or "")
+    response.delete_cookie(  # a state counts once, whatever the outcome
+        nexora_sso.state_cookie(), path="/", secure=get_settings().cookie_secure, httponly=True, samesite="lax"
+    )
+    return response
+
+
+def _start_nexora_sign_in() -> RedirectResponse:
+    state = nexora_sso.new_state()
+    response = RedirectResponse(nexora_sso.start_url(state), 303, headers={"Cache-Control": "no-store"})
+    response.set_cookie(
+        nexora_sso.state_cookie(),
+        state,
+        max_age=nexora_sso.STATE_TTL,
+        httponly=True,
+        secure=get_settings().cookie_secure,
+        samesite="lax",
+        path="/",
+    )
+    return response
+
+
+def _finish_nexora_sign_in(request: Request, base: str, token: str, state: str) -> RedirectResponse:
     try:
         rate_limiter.check(f"nexora:{client_ip(request)}", 30, 300)
         with system_session() as session:
-            result = nexora_sso.sign_in(session, token[:4096])
+            started = request.cookies.get(nexora_sso.state_cookie(), "")
+            result = nexora_sso.sign_in(session, token[:4096], state=state, started=started)
     except AurexError as error:
         with system_session() as session:
             record_audit(session, action="auth.sign_in", outcome="denied", method="nexora")
