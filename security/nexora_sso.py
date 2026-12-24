@@ -21,7 +21,7 @@ import secrets
 import time
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
@@ -55,7 +55,9 @@ def new_state() -> str:
 
 def start_url(state: str) -> str:
     """The account app's page for AUREX, from this deployment's configuration."""
-    return f"{get_settings().nexora_sign_in_url}?{urlencode({'state': state})}"
+    parts = urlsplit(get_settings().nexora_sign_in_url)
+    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "state"]
+    return urlunsplit(parts._replace(query=urlencode([*query, ("state", state)]), fragment=""))
 
 
 def _same(value: object, state: str) -> bool:

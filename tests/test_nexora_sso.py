@@ -16,7 +16,7 @@ from sqlalchemy import select
 from core.config import get_settings
 from core.db import system_session
 from interface.api.main import app
-from security import mfa
+from security import mfa, nexora_sso
 from security.models import User
 
 SECRET = "n" * 48  # a test value; low entropy on purpose, so secret scanners stay quiet
@@ -198,3 +198,15 @@ def test_a_deactivated_account_cannot_sign_in_through_nexora(make_account):
         session.scalar(select(User).where(User.email == account.email)).is_active = False
     _, where = follow({"email": account.email})
     assert where.endswith("nexora_error=account_deactivated")
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [
+        ("https://a.example/sso/aurex", "https://a.example/sso/aurex?state=s1"),
+        ("https://a.example/sso/aurex?tenant=acme&state=old#top", "https://a.example/sso/aurex?tenant=acme&state=s1"),
+    ],
+)
+def test_the_state_goes_into_the_query_of_the_configured_address(monkeypatch, configured, expected):
+    monkeypatch.setattr(get_settings(), "nexora_sign_in_url", configured)
+    assert nexora_sso.start_url("s1") == expected
