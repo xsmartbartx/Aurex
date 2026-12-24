@@ -6,6 +6,10 @@ module checks it and links the NEXORA account to the AUREX account with that ema
 when sign-up is open, the email is a platform administrator's or the organization has an AUREX plan. It links the
 organization to a workspace of its administrator (security/nexora_plans.py), and then signs in exactly as a password
 would: an account with two-factor sign-in still has to enter its code. Password sign-in stays as the break-glass way in.
+
+A sign-in completes only in the browser that started it: starting puts a random state in a short-lived cookie and
+sends it to the account app, which signs it into the token (claim "state") and returns it in the address. Both must
+match the cookie.
 """
 
 import base64
@@ -17,6 +21,7 @@ import secrets
 import time
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlencode
 
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
@@ -31,6 +36,7 @@ from security.models import Membership, NexoraSignInToken, Tenant, User
 
 AUDIENCE = "aurex"
 MAX_LIFETIME = 600  # seconds; the account app issues two-minute links
+STATE_TTL = 600  # seconds to come back from the account app
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -38,13 +44,35 @@ def enabled() -> bool:
     return len(get_settings().nexora_sso_secret) >= 32
 
 
+def state_cookie() -> str:
+    """The __Host- prefix (HTTPS only) makes the browser accept the cookie from this exact host alone."""
+    return "__Host-aurex_nexora_state" if get_settings().cookie_secure else "aurex_nexora_state"
+
+
+def new_state() -> str:
+    return secrets.token_urlsafe(32)
+
+
+def start_url(state: str) -> str:
+    """The account app's page for AUREX, from this deployment's configuration."""
+    return f"{get_settings().nexora_sign_in_url}?{urlencode({'state': state})}"
+
+
+def _same(value: object, state: str) -> bool:
+    return isinstance(value, str) and state != "" and hmac.compare_digest(value.encode(), state.encode())
+
+
 def _b64(part: str) -> bytes:
     return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
 
 
+def _invalid() -> Unauthenticated:
+    return Unauthenticated("This NEXORA sign-in link is not valid. Try again.", code="nexora_link_invalid")
+
+
 def verify(token: str, *, now: float | None = None) -> dict[str, Any]:
     """The claims of a valid link, or Unauthenticated. Checks signature, audience, lifetime and the claims' shape."""
-    invalid = Unauthenticated("This NEXORA sign-in link is not valid. Try again.", code="nexora_link_invalid")
+    invalid = _invalid()
     secret = get_settings().nexora_sso_secret
     if len(secret) < 32:
         raise Forbidden("NEXORA sign-in is not set up on this deployment", code="nexora_off")
@@ -136,11 +164,16 @@ def _account(session: Session, claims: dict[str, Any]) -> User:
     return user
 
 
-def sign_in(session: Session, token: str) -> auth.SignInResult:
-    """A session token, or for an account with two-factor sign-in, the challenge its code completes."""
+def sign_in(session: Session, token: str, *, state: str, started: str) -> auth.SignInResult:
+    """A session token, or for an account with two-factor sign-in, the challenge its code completes.
+
+    ``state`` came back in the address, ``started`` is what this browser's cookie holds.
+    """
     from security import mfa  # late import, as in security.auth
 
     claims = verify(token)
+    if not _same(state, started) or not _same(claims.get("state"), started):
+        raise _invalid()
     _use_once(session, claims)
     user = _account(session, claims)
     org_id = nexora_plans.admin_org(claims)
