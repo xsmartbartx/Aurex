@@ -160,24 +160,38 @@ class _Stored:
 def _continue_as(session: Session, former_key: str, key: str) -> None:
     """Let a company go on under a new key. Its record keeps its id, so links to it still work, and takes over what
     was already stored under the new key."""
+    # One import at a time joins a company; the next one then reads the committed result.
+    session.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"continue:{key}"))))
     former = session.scalar(select(Entity).where(Entity.key == former_key))
     if former is None:
-        return  # done by an earlier run, or never tracked under the former key
-    if (newer := session.scalar(select(Entity).where(Entity.key == key))) is not None:
-        for model in (Document, CalendarEvent, Instrument):
-            session.execute(update(model).where(model.entity_id == newer.id).values(entity_id=former.id))
-        twin = aliased(Fact)
-        same = [getattr(twin, name) == getattr(Fact, name) for name in ("concept", "unit", "period_end", "accession")]
-        same.append(twin.period_start.is_not_distinct_from(Fact.period_start))
-        session.execute(
-            update(Fact)
-            .where(Fact.entity_id == newer.id, ~exists().where(twin.entity_id == former.id, *same))
-            .values(entity_id=former.id)
-            .execution_options(synchronize_session=False)
-        )
-        session.execute(delete(Entity).where(Entity.id == newer.id))  # with the facts both already had
-    session.execute(update(Entity).where(Entity.id == former.id).values(key=key))
+        return  # done by an earlier run, or never stored under the former key
+    newer = session.scalar(select(Entity).where(Entity.key == key))
+    keys = {former_key, *(newer.meta.get("former_keys", []) if newer else [])}
+    kept, dropped = former, newer
+    if newer and former_key in newer.meta.get("former_keys", []):
+        kept, dropped = newer, former  # joined before; another import has stored the former key again
+    tracked = former.tracked or bool(newer and newer.tracked)
+    kept_id, meta = kept.id, {**kept.meta, "former_keys": sorted(keys)}
+    if dropped is not None:
+        _move(session, dropped.id, kept_id)
+    session.execute(update(Entity).where(Entity.id == kept_id).values(key=key, tracked=tracked, meta=meta))
     log("datalab", "entity.continued", former=former_key, key=key)
+
+
+def _move(session: Session, source: UUID, target: UUID) -> None:
+    """Move everything stored for one company record to another, and delete the emptied record."""
+    for model in (Document, CalendarEvent, Instrument):
+        session.execute(update(model).where(model.entity_id == source).values(entity_id=target))
+    twin = aliased(Fact)
+    same = [getattr(twin, name) == getattr(Fact, name) for name in ("concept", "unit", "period_end", "accession")]
+    same.append(twin.period_start.is_not_distinct_from(Fact.period_start))
+    session.execute(
+        update(Fact)
+        .where(Fact.entity_id == source, ~exists().where(twin.entity_id == target, *same))
+        .values(entity_id=target)
+        .execution_options(synchronize_session=False)
+    )
+    session.execute(delete(Entity).where(Entity.id == source))  # with the facts both already had
 
 
 def _store(session: Session, dataset: Dataset, run_id: UUID, batch: Batch, screen: Screen | None) -> _Stored:

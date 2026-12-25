@@ -1,6 +1,8 @@
 """Connector contracts with recorded responses, fail-fast ingestion and point-in-time storage."""
 
 import json
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -11,7 +13,7 @@ from core.config import get_settings
 from core.db import system_session
 from core.errors import ProviderError
 from modules.datalab import access
-from modules.datalab.ingestion import run_dataset
+from modules.datalab.ingestion import _continue_as, run_dataset
 from modules.datalab.models import (
     CalendarEvent,
     Dataset,
@@ -409,3 +411,74 @@ def test_the_schedule_imports_a_reorganized_company_by_its_new_number(reorganize
         with system_session() as session:
             session.scalar(select(Dataset).where(Dataset.code == "sec-companies")).config = before
             session.execute(delete(Job).where(Job.status == "queued"))
+
+
+JOIN = {"successors": {FORMER: SUCCESSOR}}
+
+
+def _companies():
+    with system_session() as session:
+        rows = session.scalars(select(Entity).where(Entity.cik.in_((FORMER, SUCCESSOR)))).all()
+        return [(e.id, e.key, e.tracked) for e in rows]
+
+
+def test_two_imports_at_once_keep_the_joined_record(reorganized):
+    def join():
+        with system_session() as session:
+            _continue_as(session, f"cik:{FORMER}", f"cik:{SUCCESSOR}")
+
+    second = threading.Thread(target=join)
+    with system_session() as session:
+        _continue_as(session, f"cik:{FORMER}", f"cik:{SUCCESSOR}")
+        second.start()
+        time.sleep(0.5)
+        assert second.is_alive()  # it waits for the first one
+    second.join(10)
+    assert not second.is_alive()
+    with system_session() as session:
+        company = session.scalar(select(Entity).where(Entity.key == f"cik:{SUCCESSOR}"))
+        assert company.id == reorganized[FORMER]
+        assert session.scalar(select(func.count()).select_from(Fact).where(Fact.entity_id == company.id)) == 5
+
+
+def test_a_former_number_stored_again_does_not_replace_the_joined_record(reorganized):
+    assert run_dataset("sec-companies", params={"cik": SUCCESSOR, **JOIN}).status == "success"
+    assert run_dataset("sec-companies", params={"cik": FORMER}).status == "success"  # an import without the pair
+    assert run_dataset("sec-companies", params={"cik": SUCCESSOR, **JOIN}).status == "success"
+    assert _companies() == [(reorganized[FORMER], f"cik:{SUCCESSOR}", True)]
+
+
+def test_tracking_and_current_reports_survive_when_the_former_registrant_is_unavailable(reorganized, transport):
+    with system_session() as session:
+        session.execute(update(Entity).where(Entity.id == reorganized[FORMER]).values(tracked=False))
+        session.execute(delete(Fact).where(Fact.accession == "new-1"))
+    pages = {path: page for path, page in REORGANIZED.items() if FORMER not in path}
+    transport(lambda r: httpx.Response(200, json=pages[r.url.path]) if r.url.path in pages else httpx.Response(404))
+    result = run_dataset("sec-companies", params={"cik": SUCCESSOR, **JOIN})
+    assert result.status == "success" and result.stored["facts"] == 2
+    assert _companies() == [(reorganized[FORMER], f"cik:{SUCCESSOR}", True)]
+    with system_session() as session:
+        assert session.scalar(select(func.count()).select_from(Fact).where(Fact.entity_id == reorganized[FORMER])) == 5
+
+
+def test_joining_keeps_tracking_without_new_facts(reorganized):
+    with system_session() as session:
+        session.execute(update(Entity).where(Entity.id == reorganized[FORMER]).values(tracked=False))
+        _continue_as(session, f"cik:{FORMER}", f"cik:{SUCCESSOR}")
+    assert _companies() == [(reorganized[FORMER], f"cik:{SUCCESSOR}", True)]
+
+
+def test_a_report_without_html_leaves_the_full_text_limit_to_the_former_registrant(reorganized, transport):
+    pages = json.loads(json.dumps(REORGANIZED))
+    recent = pages[f"/submissions/CIK{FORMER}.json"]["filings"]["recent"]
+    recent["primaryDocument"] = ["report.pdf", "annual.htm", "report.pdf"]
+
+    def handler(request):
+        if request.url.path.endswith("annual.htm"):
+            return httpx.Response(200, content=FILING)
+        page = pages.get(request.url.path)
+        return httpx.Response(200, json=page) if page else httpx.Response(404)
+
+    transport(handler)
+    batch = sec.fetch_company({"cik": SUCCESSOR, "max_bodies": 1, **JOIN}, None)
+    assert "Risk Factors" in next(d.body for d in batch.documents if d.key == "old-2")

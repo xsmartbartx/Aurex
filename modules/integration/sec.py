@@ -15,9 +15,10 @@ from typing import Any
 from core.canonical import Batch, DocumentIn, EntityIn, EventIn, FactIn, InstrumentIn
 from core.concepts import CONCEPTS
 from core.config import get_settings
-from core.errors import ProviderError, ValidationFailure
+from core.errors import AurexError, ProviderError, ValidationFailure
 from core.types import InstrumentType
 from modules.integration.http import fetch
+from modules.logging import Severity, log
 from modules.validation import Lenient, validate
 
 FORMS = {"10-K", "10-Q", "8-K", "20-F", "40-F", "6-K", "10-K/A", "10-Q/A"}
@@ -186,21 +187,35 @@ def fetch_company(config: dict[str, Any], since: date | None) -> Batch:
             )
         ]
     )
-    registrants = [(cik, sub), *((old, _submissions(old)) for old in former)]
-    for number, submissions in registrants:
-        _filings(batch, number, submissions, key, config, since)
-        batch.facts += _facts(number, key)
+    reports = _filings(batch, cik, sub, key, config, since)
+    batch.facts = _facts(cik, key)
+    for old in former:
+        # The history rarely changes and is usually stored already, so it must not hold up the current reports.
+        try:
+            facts = _facts(old, key)
+            reports = _filings(batch, old, _submissions(old), key, config, since, reports)
+            batch.facts += facts
+        except AurexError as exc:
+            log("datalab", "sec.former_registrant_unavailable", Severity.WARN, cik=old, error_code=exc.code)
     return batch
 
 
-def _filings(batch: Batch, cik: str, sub: _Submissions, key: str, config: dict[str, Any], since: date | None) -> None:
-    """Add the recent filings of one registrant, up to the limits for the whole company."""
+def _filings(
+    batch: Batch,
+    cik: str,
+    sub: _Submissions,
+    key: str,
+    config: dict[str, Any],
+    since: date | None,
+    candidates: int = 0,
+) -> int:
+    """Add the recent filings of one registrant, up to the limits for the whole company. ``candidates`` counts the
+    reports considered for full text so far; the new count is returned."""
     recent = sub.filings.recent
     max_filings = int(config.get("max_filings", 40))
     max_bodies = int(config.get("max_bodies", 3))
     known = config.get("known_documents") or set()
     listed = {document.key for document in batch.documents}
-    candidates = sum(document.doc_type in BODY_FORMS for document in batch.documents)
     for i, accession in enumerate(recent.accessionNumber):
         form = recent.form[i]
         if form not in FORMS or len(batch.documents) >= max_filings or accession in listed:
@@ -241,6 +256,7 @@ def _filings(batch: Batch, cik: str, sub: _Submissions, key: str, config: dict[s
                 meta={"form": form},
             )
         )
+    return candidates
 
 
 def _facts(cik: str, key: str) -> list[FactIn]:
