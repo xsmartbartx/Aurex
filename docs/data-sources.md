@@ -39,6 +39,11 @@ License register) is the source of truth the system enforces.
 - **SEC:** at most 10 requests per second (the connector paces at 4); automated clients send a
   User-Agent naming the operator and a contact (`AUREX_SEC_USER_AGENT`). Without it the SEC datasets
   stay "not configured" and make no requests.
+  A company that reorganizes under a new holding company files under a new number (CIK), and the history stays
+  under the former one. The pair goes into `successors` of `sec-companies` in the catalog, after its Form 8-K12B
+  has been read. The next import joins them: the company keeps its record and links, takes the new number, name
+  and ticker, and has the filings and figures of both. Since 2026-07-01: Exxon Mobil Corp, now ExxonMobil Holdings
+  Corp.
 - **Commercial price data** (for example Financial Modeling Prep) requires a display and redistribution
   agreement before more than one person sees it. Add such a dataset with its own license record, a
   `licensed` data class, and the delay and channel flags from the contract; only Enterprise tenants hold

@@ -11,9 +11,9 @@ from typing import Any
 from uuid import UUID
 
 from pydantic import ValidationError as PydanticValidationError
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, exists, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from core.canonical import Batch
 from core.db import system_session
@@ -157,11 +157,51 @@ class _Stored:
     new_document_ids: list[UUID]
 
 
+def _continue_as(session: Session, former_key: str, key: str) -> None:
+    """Let a company go on under a new key. Its record keeps its id, so links to it still work, and takes over what
+    was already stored under the new key."""
+    # One import at a time joins a company; the next one then reads the committed result.
+    session.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"continue:{key}"))))
+    former = session.scalar(select(Entity).where(Entity.key == former_key))
+    if former is None:
+        return  # done by an earlier run, or never stored under the former key
+    newer = session.scalar(select(Entity).where(Entity.key == key))
+    keys = {former_key, *(newer.meta.get("former_keys", []) if newer else [])}
+    kept, dropped = former, newer
+    if newer and former_key in newer.meta.get("former_keys", []):
+        kept, dropped = newer, former  # joined before; another import has stored the former key again
+    tracked = former.tracked or bool(newer and newer.tracked)
+    kept_id, meta = kept.id, {**kept.meta, "former_keys": sorted(keys)}
+    if dropped is not None:
+        _move(session, dropped.id, kept_id)
+    session.execute(update(Entity).where(Entity.id == kept_id).values(key=key, tracked=tracked, meta=meta))
+    log("datalab", "entity.continued", former=former_key, key=key)
+
+
+def _move(session: Session, source: UUID, target: UUID) -> None:
+    """Move everything stored for one company record to another, and delete the emptied record."""
+    for model in (Document, CalendarEvent, Instrument):
+        session.execute(update(model).where(model.entity_id == source).values(entity_id=target))
+    twin = aliased(Fact)
+    same = [getattr(twin, name) == getattr(Fact, name) for name in ("concept", "unit", "period_end", "accession")]
+    same.append(twin.period_start.is_not_distinct_from(Fact.period_start))
+    session.execute(
+        update(Fact)
+        .where(Fact.entity_id == source, ~exists().where(twin.entity_id == target, *same))
+        .values(entity_id=target)
+        .execution_options(synchronize_session=False)
+    )
+    session.execute(delete(Entity).where(Entity.id == source))  # with the facts both already had
+
+
 def _store(session: Session, dataset: Dataset, run_id: UUID, batch: Batch, screen: Screen | None) -> _Stored:
     stored: dict[str, int] = {}
 
     # Entities
-    for rows in _chunks([e.model_dump() | {"dataset_id": dataset.id} for e in batch.entities]):
+    for entity in batch.entities:
+        for former_key in entity.replaces:
+            _continue_as(session, former_key, entity.key)
+    for rows in _chunks([e.model_dump(exclude={"replaces"}) | {"dataset_id": dataset.id} for e in batch.entities]):
         stmt = pg_insert(Entity).values(rows)
         ex = stmt.excluded
         session.execute(

@@ -1,20 +1,35 @@
 """Connector contracts with recorded responses, fail-fast ingestion and point-in-time storage."""
 
 import json
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 
 from core.config import get_settings
 from core.db import system_session
 from core.errors import ProviderError
 from modules.datalab import access
-from modules.datalab.ingestion import run_dataset
-from modules.datalab.models import Dataset, Document, Entity, Fact, Observation, Passage, Series
+from modules.datalab.ingestion import _continue_as, run_dataset
+from modules.datalab.models import (
+    CalendarEvent,
+    Dataset,
+    Document,
+    Entity,
+    Fact,
+    Instrument,
+    Observation,
+    Passage,
+    Series,
+)
 from modules.datalab.quality import assess, split_passages
 from modules.integration import ecb, http, sec
+from modules.processing import fundamentals as fnd
+from pipelines import worker
+from pipelines.models import Job
 
 HEADER = "KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE,OBS_STATUS,TITLE"
 
@@ -274,3 +289,196 @@ def test_passages_keep_section_locations_and_bound_size():
     assert all(len(text) <= 520 for _, text in passages)
     assert passages[0][0].startswith("Item 7") and passages[-1][0].startswith("Item 8")
     assert len(split_passages("word " * 100000, max_chars=200, max_passages=50)) == 50
+
+
+FORMER, SUCCESSOR = "0000999101", "0000999102"
+
+
+def registrant(cik: str, name: str, tickers: list[str], filings: list[tuple[str, str, str]], revenue: list[tuple]):
+    """Recorded submissions and facts of one registrant: (accession, form, filed) and (start, end, value, accession)."""
+    forms = {accession: (form, filed) for accession, form, filed in filings}
+    recent = {
+        "accessionNumber": [f[0] for f in filings],
+        "form": [f[1] for f in filings],
+        "filingDate": [f[2] for f in filings],
+        "primaryDocument": ["report.pdf"] * len(filings),
+    }
+    rows = [
+        {"start": a, "end": b, "val": v, "accn": n, "form": forms[n][0], "filed": forms[n][1]} for a, b, v, n in revenue
+    ]
+    return {
+        f"/submissions/CIK{cik}.json": {"cik": cik, "name": name, "tickers": tickers, "filings": {"recent": recent}},
+        f"/api/xbrl/companyfacts/CIK{cik}.json": {"facts": {"us-gaap": {"Revenues": {"units": {"USD": rows}}}}},
+    }
+
+
+REORGANIZED = {
+    # The filing that both registrants made together is listed, and its figures are reported, under each number.
+    **registrant(
+        FORMER,
+        "Old Corp",
+        [],
+        [("joint-1", "10-Q", "2025-08-01"), ("old-2", "10-K", "2025-02-01"), ("old-1", "10-Q", "2024-11-01")],
+        [
+            ("2024-01-01", "2024-12-31", 1000, "old-2"),
+            ("2024-01-01", "2024-09-30", 700, "old-1"),
+            ("2025-01-01", "2025-06-30", 550, "joint-1"),
+        ],
+    ),
+    **registrant(
+        SUCCESSOR,
+        "New Holdings Corp",
+        ["NEWH"],
+        [("new-1", "10-Q", "2025-11-01"), ("joint-1", "10-Q", "2025-08-01")],
+        [
+            ("2025-01-01", "2025-09-30", 900, "new-1"),
+            ("2024-01-01", "2024-09-30", 700, "new-1"),
+            ("2025-01-01", "2025-06-30", 550, "joint-1"),
+        ],
+    ),
+}
+
+
+@pytest.fixture
+def reorganized(transport, monkeypatch):
+    """A company imported under two SEC numbers, before AUREX was told that one continues the other."""
+    monkeypatch.setattr(get_settings(), "sec_user_agent", "Test Operator ops@example.com")
+    transport(
+        lambda r: (
+            httpx.Response(200, json=REORGANIZED[r.url.path]) if r.url.path in REORGANIZED else httpx.Response(404)
+        )
+    )
+    for cik in (FORMER, SUCCESSOR):
+        assert run_dataset("sec-companies", params={"cik": cik}).status == "success"
+    with system_session() as session:
+        dataset = session.scalar(select(Dataset).where(Dataset.code == "sec-companies"))
+        ids = dict(session.execute(select(Entity.cik, Entity.id).where(Entity.cik.in_((FORMER, SUCCESSOR)))).all())
+        session.add(
+            Instrument(symbol="NEWH", name="New", type="equity", dataset_id=dataset.id, entity_id=ids[SUCCESSOR])
+        )
+    yield ids
+    with system_session() as session:
+        keep = [ids[FORMER], ids[SUCCESSOR]]
+        for model in (Document, CalendarEvent, Instrument):
+            session.execute(delete(model).where(model.entity_id.in_(keep)))
+        session.execute(delete(Entity).where(Entity.id.in_(keep)))
+
+
+def test_a_company_that_reorganized_goes_on_as_one_record(reorganized):
+    params = {"successors": {FORMER: SUCCESSOR}}
+    result = run_dataset("sec-companies", params={"cik": FORMER, **params})  # asked for by its former number
+    assert result.status == "success", result.error_code
+    with system_session() as session:
+        rows = session.scalars(select(Entity).where(Entity.cik.in_((FORMER, SUCCESSOR)))).all()
+        assert [(e.id, e.key) for e in rows] == [(reorganized[FORMER], f"cik:{SUCCESSOR}")]  # links to it still work
+        company = rows[0]
+        assert (company.name, company.ticker, company.tracked) == ("New Holdings Corp", "NEWH", True)
+        assert session.scalar(select(Instrument.entity_id).where(Instrument.symbol == "NEWH")) == company.id
+        documents = select(Document.key).where(Document.entity_id == company.id)
+        assert sorted(session.scalars(documents)) == ["joint-1", "new-1", "old-1", "old-2"]
+        events = select(func.count()).select_from(CalendarEvent).where(CalendarEvent.entity_id == company.id)
+        assert session.scalar(events) == 4
+        facts = [
+            {c.key: getattr(f, c.key) for c in Fact.__table__.columns}
+            for f in session.scalars(select(Fact).where(Fact.entity_id == company.id).order_by(Fact.filed_at.desc()))
+        ]
+    assert len(facts) == 5  # the joint filing counts once
+    latest = fnd.last_twelve_months(facts)[0]
+    assert latest["period_end"].isoformat() == "2025-09-30"
+    assert latest["items"]["revenue"]["value"] == 1200  # 1000 from the former registrant + 900 - 700 from the new one
+    again = run_dataset("sec-companies", params={"cik": SUCCESSOR, **params})
+    assert again.status == "success" and again.stored["facts"] == 0 and again.stored["documents"] == 0
+
+
+def test_the_schedule_imports_a_reorganized_company_by_its_new_number(reorganized, monkeypatch):
+    with system_session() as session:
+        dataset = session.scalar(select(Dataset).where(Dataset.code == "sec-companies"))
+        before = dict(dataset.config)
+        assert before["successors"] == {"0000034088": "0002115436"}
+        dataset.config = {
+            **before,
+            "default_ciks": ["0000034088"],  # as stored by an earlier version
+            "successors": {**before["successors"], FORMER: SUCCESSOR},
+        }
+        session.execute(update(Entity).where(Entity.id.in_(reorganized.values())).values(facts_synced_at=None))
+    monkeypatch.setattr(get_settings(), "ingest_enabled", True)
+    try:
+        worker.schedule_due()
+        with system_session() as session:
+            queued = {j.payload["cik"] for j in session.scalars(select(Job).where(Job.kind == "ingest.company"))}
+        assert {"0002115436", SUCCESSOR} <= queued and not {"0000034088", FORMER} & queued
+    finally:
+        with system_session() as session:
+            session.scalar(select(Dataset).where(Dataset.code == "sec-companies")).config = before
+            session.execute(delete(Job).where(Job.status == "queued"))
+
+
+JOIN = {"successors": {FORMER: SUCCESSOR}}
+
+
+def _companies():
+    with system_session() as session:
+        rows = session.scalars(select(Entity).where(Entity.cik.in_((FORMER, SUCCESSOR)))).all()
+        return [(e.id, e.key, e.tracked) for e in rows]
+
+
+def test_two_imports_at_once_keep_the_joined_record(reorganized):
+    def join():
+        with system_session() as session:
+            _continue_as(session, f"cik:{FORMER}", f"cik:{SUCCESSOR}")
+
+    second = threading.Thread(target=join)
+    with system_session() as session:
+        _continue_as(session, f"cik:{FORMER}", f"cik:{SUCCESSOR}")
+        second.start()
+        time.sleep(0.5)
+        assert second.is_alive()  # it waits for the first one
+    second.join(10)
+    assert not second.is_alive()
+    with system_session() as session:
+        company = session.scalar(select(Entity).where(Entity.key == f"cik:{SUCCESSOR}"))
+        assert company.id == reorganized[FORMER]
+        assert session.scalar(select(func.count()).select_from(Fact).where(Fact.entity_id == company.id)) == 5
+
+
+def test_a_former_number_stored_again_does_not_replace_the_joined_record(reorganized):
+    assert run_dataset("sec-companies", params={"cik": SUCCESSOR, **JOIN}).status == "success"
+    assert run_dataset("sec-companies", params={"cik": FORMER}).status == "success"  # an import without the pair
+    assert run_dataset("sec-companies", params={"cik": SUCCESSOR, **JOIN}).status == "success"
+    assert _companies() == [(reorganized[FORMER], f"cik:{SUCCESSOR}", True)]
+
+
+def test_tracking_and_current_reports_survive_when_the_former_registrant_is_unavailable(reorganized, transport):
+    with system_session() as session:
+        session.execute(update(Entity).where(Entity.id == reorganized[FORMER]).values(tracked=False))
+        session.execute(delete(Fact).where(Fact.accession == "new-1"))
+    pages = {path: page for path, page in REORGANIZED.items() if FORMER not in path}
+    transport(lambda r: httpx.Response(200, json=pages[r.url.path]) if r.url.path in pages else httpx.Response(404))
+    result = run_dataset("sec-companies", params={"cik": SUCCESSOR, **JOIN})
+    assert result.status == "success" and result.stored["facts"] == 2
+    assert _companies() == [(reorganized[FORMER], f"cik:{SUCCESSOR}", True)]
+    with system_session() as session:
+        assert session.scalar(select(func.count()).select_from(Fact).where(Fact.entity_id == reorganized[FORMER])) == 5
+
+
+def test_joining_keeps_tracking_without_new_facts(reorganized):
+    with system_session() as session:
+        session.execute(update(Entity).where(Entity.id == reorganized[FORMER]).values(tracked=False))
+        _continue_as(session, f"cik:{FORMER}", f"cik:{SUCCESSOR}")
+    assert _companies() == [(reorganized[FORMER], f"cik:{SUCCESSOR}", True)]
+
+
+def test_a_report_without_html_leaves_the_full_text_limit_to_the_former_registrant(reorganized, transport):
+    pages = json.loads(json.dumps(REORGANIZED))
+    recent = pages[f"/submissions/CIK{FORMER}.json"]["filings"]["recent"]
+    recent["primaryDocument"] = ["report.pdf", "annual.htm", "report.pdf"]
+
+    def handler(request):
+        if request.url.path.endswith("annual.htm"):
+            return httpx.Response(200, content=FILING)
+        page = pages.get(request.url.path)
+        return httpx.Response(200, json=page) if page else httpx.Response(404)
+
+    transport(handler)
+    batch = sec.fetch_company({"cik": SUCCESSOR, "max_bodies": 1, **JOIN}, None)
+    assert "Risk Factors" in next(d.body for d in batch.documents if d.key == "old-2")
