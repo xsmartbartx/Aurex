@@ -8,7 +8,6 @@ import calendar
 import csv
 import io
 import re
-import xml.etree.ElementTree as ET  # noqa: S405 - parsed with entity declarations rejected below
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
@@ -18,6 +17,7 @@ from core.canonical import Batch, DocumentIn, EntityIn, InstrumentIn, Observatio
 from core.errors import ProviderError, ValidationFailure
 from core.types import InstrumentType
 from modules.integration.http import fetch
+from modules.integration.markup import parse_xml
 from modules.validation import Lenient, validate
 
 BASE = "https://data-api.ecb.europa.eu/service/data"
@@ -210,13 +210,7 @@ def fetch_series(config: dict[str, Any], since: date | None) -> Batch:
 
 def fetch_press(config: dict[str, Any], since: date | None) -> Batch:
     """Titles and links of ECB press releases, speeches and interviews."""
-    raw = fetch(PRESS_FEED, timeout=60.0, max_bytes=5 * 1024 * 1024)
-    if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
-        raise ValidationFailure("Feed contains a document type declaration")
-    try:
-        root = ET.fromstring(raw)  # noqa: S314 - declarations rejected above; expat does not fetch externals
-    except ET.ParseError as exc:
-        raise ValidationFailure("Press feed is not well-formed XML") from exc
+    root = parse_xml(fetch(PRESS_FEED, timeout=60.0, max_bytes=5 * 1024 * 1024), "Press feed")
     batch = Batch(entities=[EntityIn(key="institution:ecb", kind="institution", name="European Central Bank")])
     for item in root.iter("item"):
         title = " ".join((item.findtext("title") or "").split())

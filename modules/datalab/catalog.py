@@ -14,6 +14,13 @@ from modules.datalab.models import Dataset, LicenseRecord
 # added to the catalog is loaded after the next deployment.
 CATALOG_OWNED = ("series", "areas", "indicators", "tenors", "spreads", "successors")
 
+# Connectors that import one company at a time, and the job that does it.
+PER_COMPANY = {"sec_company": "ingest.company", "sec_insiders": "ingest.insiders"}
+
+# A company that reorganized under a new holding company files under a new number. Both are one company here, with
+# the history of the former registrant. Add a pair only after reading the Form 8-K12B.
+SUCCESSORS = {"0000034088": "0002115436"}  # Exxon Mobil Corp -> ExxonMobil Holdings Corp, 2026-07-01
+
 _OPEN = {
     "allow_display": True,
     "allow_export": True,
@@ -498,11 +505,22 @@ DATASETS: list[dict[str, Any]] = [
                 "0002115436",
                 "0000200406",
             ],
-            # A company that reorganized under a new holding company files under a new number. Both are one company
-            # here, with the history of the former registrant. Add a pair only after reading the Form 8-K12B.
-            "successors": {"0000034088": "0002115436"},  # Exxon Mobil Corp -> ExxonMobil Holdings Corp, 2026-07-01
+            "successors": SUCCESSORS,
         },
         "description": "Filings (10-K, 10-Q, 8-K) and XBRL facts for tracked companies, per company.",
+    },
+    {
+        "code": "sec-insiders",
+        "name": "SEC EDGAR insider transactions",
+        "provider": "U.S. Securities and Exchange Commission",
+        "connector": "sec_insiders",
+        "license": "sec-edgar",
+        "freshness_class": "delayed",
+        "interval_minutes": 720,
+        "stale_after_minutes": 4320,
+        "config": {"days": 365, "max_new": 200, "successors": SUCCESSORS},
+        "description": "Trades in a company's shares reported by its directors, officers and large owners on Form 4, "
+        "for tracked companies, per company. Derivatives are not included.",
     },
 ]
 

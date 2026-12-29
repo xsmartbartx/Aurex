@@ -118,6 +118,48 @@ class EventIn(_In):
     meta: dict[str, Any] = Field(default_factory=dict)
 
 
+class InsiderTransactionIn(_In):
+    """One line of Table I of a Form 4: shares bought, sold, granted or withheld on one day."""
+
+    security: str = Field(min_length=1, max_length=200)
+    traded_on: date
+    code: str = Field(pattern=r"^[A-Z]$")  # SEC transaction code: P purchase, S sale, A grant, F tax and so on
+    acquired: bool
+    shares: Decimal = Field(ge=0)
+    price: Decimal | None = Field(default=None, gt=0)  # per share; None when the form states none
+    shares_after: Decimal | None = None
+    direct: bool = True
+
+
+class InsiderFilingIn(_In):
+    entity_key: str
+    accession: str = Field(min_length=1, max_length=30)
+    about_company: bool = True  # False: the company is the owner here, of shares in another one
+    form: Literal["4", "4/A"]
+    filed_on: date  # the filing date the SEC gave it
+    filed_at: datetime  # when it became public
+    url: str | None = Field(default=None, max_length=600, pattern=r"^https://")
+    owner_key: str = Field(min_length=1, max_length=40)
+    owner_name: str = Field(min_length=1, max_length=200)
+    joint_owners: int = Field(default=0, ge=0)  # others who report the same holding in this filing
+    is_director: bool = False
+    is_officer: bool = False
+    is_ten_percent_owner: bool = False
+    title: str = Field(default="", max_length=200)
+    planned: bool | None = None  # under a Rule 10b5-1 plan; None when the form does not say
+    amends: date | None = None  # filing date of the form that a 4/A amends
+    transactions: list[InsiderTransactionIn] = Field(default_factory=list)
+
+
+class InsiderCoverageIn(_In):
+    """How far back the insider filings of a company are complete after this run."""
+
+    entity_key: str
+    since: date
+    complete: bool = True  # False: older filings are still to be read by the next run
+    unreadable: int = 0
+
+
 class Batch(_In):
     """One connector result. Stored atomically: either every part passes validation or nothing is kept."""
 
@@ -128,6 +170,8 @@ class Batch(_In):
     documents: list[DocumentIn] = Field(default_factory=list)
     facts: list[FactIn] = Field(default_factory=list)
     events: list[EventIn] = Field(default_factory=list)
+    insider_filings: list[InsiderFilingIn] = Field(default_factory=list)
+    insider_coverage: list[InsiderCoverageIn] = Field(default_factory=list)
 
     def counts(self) -> dict[str, int]:
         return {name: len(getattr(self, name)) for name in type(self).model_fields}

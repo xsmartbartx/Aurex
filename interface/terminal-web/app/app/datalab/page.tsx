@@ -134,14 +134,14 @@ function Datasets() {
                   <td className="text-dim">{dataset.enabled ? every(dataset.interval_minutes) : "paused"}</td>
                   <td className="num pr-4 text-right text-dim">
                     {[["series", dataset.counts.series], ["instruments", dataset.counts.instruments],
-                      ["documents", dataset.counts.documents]].filter(([, n]) => Number(n) > 0)
+                      ["documents", dataset.counts.documents], ["insider filings", dataset.counts.insider_filings]].filter(([, n]) => Number(n) > 0)
                       .map(([k, n]) => `${Number(n).toLocaleString("en-US")} ${k}`).join(" · ") || "—"}
                   </td>
                   {me.user.platform_admin && (
                     <td className="pr-3">
                       {!dataset.private && (
                         <div className="flex justify-end gap-1">
-                          {dataset.connector !== "sec_company" && (
+                          {!["sec_company", "sec_insiders"].includes(dataset.connector) && (
                             <Button size="sm" onClick={() => act(() => api.post(`/datalab/datasets/${dataset.code}/run`), "Run queued")}>
                               Run now
                             </Button>

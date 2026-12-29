@@ -16,6 +16,7 @@ from sqlalchemy import select
 from core.config import get_settings
 from core.db import system_session, tenant_session
 from core.types import utcnow
+from modules.datalab.catalog import PER_COMPANY
 from modules.datalab.ingestion import RunResult, run_dataset
 from modules.datalab.models import Dataset, Entity, Series
 from modules.graph import seed as graph_seed
@@ -67,12 +68,18 @@ def ingest_dataset(payload: dict[str, Any]) -> dict[str, Any]:
     return _after_run(run_dataset(payload["code"], trigger=payload.get("trigger", "schedule"), screen=_screen))
 
 
-def ingest_company(payload: dict[str, Any]) -> dict[str, Any]:
-    return _after_run(
-        run_dataset(
-            "sec-companies", trigger=payload.get("trigger", "schedule"), params={"cik": payload["cik"]}, screen=_screen
-        )
-    )
+def _ingest_one(code: str) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """Import one dataset for one company, named by its SEC number."""
+
+    def run(payload: dict[str, Any]) -> dict[str, Any]:
+        trigger, params = payload.get("trigger", "schedule"), {"cik": payload["cik"]}
+        return _after_run(run_dataset(code, trigger=trigger, params=params, screen=_screen))
+
+    return run
+
+
+ingest_company = _ingest_one("sec-companies")
+ingest_insiders = _ingest_one("sec-insiders")
 
 
 def answer(payload: dict[str, Any]) -> dict[str, Any]:
@@ -95,6 +102,7 @@ def answer(payload: dict[str, Any]) -> dict[str, Any]:
 HANDLERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "ingest.dataset": ingest_dataset,
     "ingest.company": ingest_company,
+    "ingest.insiders": ingest_insiders,
     "intelligence.answer": answer,
 }
 
@@ -112,20 +120,21 @@ def schedule_due() -> int:
             if dataset.tenant_id is not None:
                 continue  # customer-supplied data is imported by the tenant, not scheduled
             due = dataset.last_run_at is None or now - dataset.last_run_at >= interval
-            if dataset.connector != "sec_company" and not due:
+            if dataset.connector not in PER_COMPANY and not due:
                 continue
             if dataset.connector.startswith("sec") and not sec.configured():
                 if dataset.status != "not_configured":
                     dataset.status = "not_configured"
                     dataset.status_detail = "Set AUREX_SEC_USER_AGENT to a name and contact address."
                 continue
-            if dataset.connector == "sec_company":
+            if kind := PER_COMPANY.get(dataset.connector):
+                synced_at = Entity.facts_synced_at if kind == "ingest.company" else Entity.insiders_synced_at
                 tracked = set(
                     session.scalars(
                         select(Entity.cik).where(
                             Entity.tracked.is_(True),
                             Entity.cik.isnot(None),
-                            (Entity.facts_synced_at.is_(None)) | (Entity.facts_synced_at < now - interval),
+                            (synced_at.is_(None)) | (synced_at < now - interval),
                         )
                     )
                 )
@@ -134,9 +143,9 @@ def schedule_due() -> int:
                     session.scalars(select(Entity.cik).where(Entity.tracked.is_(True), Entity.cik.isnot(None)))
                 )
                 for cik in sorted({successors.get(cik, cik) for cik in tracked} | never):
-                    queued += (
-                        jobs.enqueue(session, "ingest.company", {"cik": cik}, dedupe_key=f"company:{cik}") is not None
-                    )
+                    dedupe_key = f"{kind.removeprefix('ingest.')}:{cik}"
+                    if not jobs.ran_lately(session, dedupe_key):
+                        queued += jobs.enqueue(session, kind, {"cik": cik}, dedupe_key=dedupe_key) is not None
                 continue
             queued += (
                 jobs.enqueue(session, "ingest.dataset", {"code": dataset.code}, dedupe_key=f"ingest:{dataset.code}")

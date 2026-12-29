@@ -279,3 +279,33 @@ export type MacroHistory = {
   series: { area: string; name: string; series: string; points: { t: string; v: number }[] }[];
   missing: { area: string; name: string }[]; sources: Provenance[];
 };
+export type InsiderSide = {
+  trades: number; people: number; value: number | null; unpriced: number; planned_share: number | null;
+};
+export type InsiderSummary = {
+  purchases: InsiderSide; sales: InsiderSide; net_value: number | null; other: Record<string, number>; amendments: number;
+};
+export type InsiderCompany = {
+  id: string; name: string; ticker: string | null; industry: string | null; demonstration: boolean;
+  covered_since: string | null; covered: boolean;
+};
+export type InsiderTrade = {
+  accession: string; form: string; filed_on: string; filed_at: string; url: string | null; owner_key: string;
+  owner_name: string; joint_owners: number; role: string; planned: boolean | null; traded_on: string; code: string;
+  kind: string; security: string; direct: boolean; acquired: boolean; lines: number; shares: number; price: number | null;
+  value: number | null; shares_after: number | null; amendment: boolean; amended_later: boolean; repeated: boolean;
+  company?: Pick<InsiderCompany, "id" | "name" | "ticker" | "demonstration">;
+};
+export type InsiderRow = InsiderCompany & InsiderSummary & { last_filed: string | null };
+export type InsiderOverview = {
+  date: string; since: string; days: number; engine_version: string; companies: InsiderRow[]; latest: InsiderTrade[];
+  sources: Provenance[];
+};
+export type InsiderMonth = { month: string; purchases: number | null; sales: number | null };
+export type InsiderPerson = {
+  owner_key: string; name: string; role: string; last_trade: string; purchases: InsiderSide; sales: InsiderSide;
+};
+export type InsiderDetail = {
+  company: InsiderCompany; date: string; since: string; days: number; engine_version: string; summary: InsiderSummary;
+  months: InsiderMonth[]; people: InsiderPerson[]; trades: InsiderTrade[]; trades_total: number; sources: Provenance[];
+};

@@ -13,7 +13,7 @@ from core.db import system_session, tenant_session
 from core.errors import ValidationFailure
 from interface.api.deps import DbDep, ScopeDep
 from modules.datalab import access
-from modules.intelligence import comparison, service
+from modules.intelligence import comparison, insiders, service
 from modules.intelligence.tools import AGENTS
 from modules.validation import Strict, clean_text
 from pipelines import jobs
@@ -21,6 +21,9 @@ from security.controls import consume, screen_content
 
 router = APIRouter(prefix="/intelligence", tags=["intelligence"])
 TEXT_TYPES = {"text/plain", "text/markdown", "text/x-markdown", "application/octet-stream", ""}
+
+
+InsiderDays = Annotated[int, Query(ge=1, le=insiders.MAX_DAYS)]
 
 
 class Ask(Strict):
@@ -204,6 +207,20 @@ def company_history(
     date: date_type | None = None,
 ) -> dict[str, Any]:
     return comparison.history(db, scope, clean_text(metric, max_len=40), company, years=years, on=date)
+
+
+@router.get("/insiders")
+def insider_overview(
+    scope: ScopeDep, db: DbDep, days: InsiderDays = 180, date: date_type | None = None
+) -> dict[str, Any]:
+    return insiders.overview(db, scope, days=days, on=date)
+
+
+@router.get("/companies/{entity_id}/insiders")
+def company_insiders(
+    entity_id: UUID, scope: ScopeDep, db: DbDep, days: InsiderDays = 365, date: date_type | None = None
+) -> dict[str, Any]:
+    return insiders.company(db, scope, entity_id, days=days, on=date)
 
 
 @router.get("/companies/{entity_id}/fundamentals")

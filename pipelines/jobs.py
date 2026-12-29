@@ -12,6 +12,7 @@ from core.types import utcnow
 from pipelines.models import Job
 
 MAX_ATTEMPTS = 3
+RETRY_AFTER = timedelta(hours=1)
 STALE_AFTER = timedelta(minutes=45)
 
 
@@ -33,6 +34,13 @@ def enqueue(
             index_where=text("status IN ('queued', 'running') AND dedupe_key IS NOT NULL"),
         )
     return session.execute(stmt.returning(Job.id)).scalar_one_or_none()
+
+
+def ran_lately(session: Session, dedupe_key: str) -> bool:
+    """Whether a job with this key ended within ``RETRY_AFTER``. An import that failed is recorded as a finished job,
+    so without this check the scheduler would ask a provider again every minute."""
+    recent = select(Job.id).where(Job.dedupe_key == dedupe_key, Job.finished_at > utcnow() - RETRY_AFTER)
+    return session.scalar(recent.limit(1)) is not None
 
 
 def claim(session: Session, *, only: tuple[str, ...] = (), exclude: tuple[str, ...] = ()) -> Job | None:

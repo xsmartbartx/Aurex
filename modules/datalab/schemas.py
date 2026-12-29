@@ -102,6 +102,7 @@ class EntityOut(Out):
     industry: str | None = None
     tracked: bool = False
     facts_synced_at: datetime | None = None
+    insiders_since: date | None = None
     meta: dict[str, Any] = {}
 
 

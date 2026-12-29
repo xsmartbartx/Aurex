@@ -2,7 +2,7 @@
 
 import {
   Bell, BookOpenText, BriefcaseBusiness, Building2, CandlestickChart, Database, FlaskConical, Globe, LayoutDashboard,
-  LogOut, Network, Search, Settings, SlidersHorizontal, Spline,
+  LogOut, Network, Search, Settings, SlidersHorizontal, Spline, UserRoundCheck,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -22,6 +22,7 @@ const NAV = [
   { href: "/app/curves", label: "Curves", icon: Spline, key: "c" },
   { href: "/app/macro", label: "Macro", icon: Globe, key: "e" },
   { href: "/app/companies", label: "Companies", icon: Building2, key: "f" },
+  { href: "/app/insiders", label: "Insiders", icon: UserRoundCheck, key: "n" },
   { href: "/app/intelligence", label: "Intelligence", icon: BookOpenText, key: "i" },
   { href: "/app/portfolio", label: "Portfolio", icon: BriefcaseBusiness, key: "p" },
   { href: "/app/quant", label: "Quant", icon: FlaskConical, key: "q" },
@@ -31,7 +32,7 @@ const NAV = [
 
 const SHORTCUTS: [string, string][] = [
   ["⌘K  or  /", "Search instruments and commands"],
-  ["g then w m s c e f", "Go to Workspace, Markets, Screener, Curves, Macro, Companies"],
+  ["g then w m s c e f n", "Go to Workspace, Markets, Screener, Curves, Macro, Companies, Insiders"],
   ["g then i p q g d", "Go to Intelligence, Portfolio, Quant, Graph, DataLab"],
   ["g then ,", "Settings"],
   ["↑ ↓  Enter", "Move and select in lists"],

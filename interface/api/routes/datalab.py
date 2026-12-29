@@ -11,6 +11,7 @@ from core.errors import NotFound, ValidationFailure
 from core.types import Role
 from interface.api.deps import AdminDep, DbDep, ScopeDep
 from modules.datalab import access
+from modules.datalab.catalog import PER_COMPANY
 from modules.datalab.models import Dataset
 from modules.logging import record_audit
 from modules.validation import Strict
@@ -47,7 +48,7 @@ def trigger_run(code: str, scope: AdminDep) -> dict:
         dataset = session.scalar(select(Dataset).where(Dataset.code == code))
         if dataset is None:
             raise NotFound("Dataset not found")
-        if dataset.connector == "sec_company":
+        if dataset.connector in PER_COMPANY:
             raise ValidationFailure("This dataset is ingested per company. Track a company instead.")
         job_id = jobs.enqueue(
             session, "ingest.dataset", {"code": code, "trigger": "manual"}, dedupe_key=f"ingest:{code}"
