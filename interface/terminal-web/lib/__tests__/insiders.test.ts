@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isMarketTrade, monthScale, niceStep, tradeNotes } from "../insiders";
 import type { InsiderTrade } from "../types";
 
-const month = (purchases: number | null, sales: number | null) => ({ month: "2026-03-01", purchases, sales });
+const month = (purchases: number | null, sales: number | null) => ({ month: "2026-03-01", loaded: true, purchases, sales });
 
 describe("insider chart scale", () => {
   it("steps by round amounts", () => {
@@ -23,6 +23,7 @@ describe("insider trades", () => {
   it("marks only what changes the reading", () => {
     expect(tradeNotes(trade)).toEqual([]);
     expect(tradeNotes({ ...trade, planned: true, repeated: true }).map((n) => n.label)).toEqual(["Plan", "Repeated"]);
+    expect(tradeNotes({ ...trade, code: "G", planned: true })).toEqual([]);
   });
   it("tells trades from awards", () => {
     expect([trade, { ...trade, code: "A" }].map(isMarketTrade)).toEqual([true, false]);

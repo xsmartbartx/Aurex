@@ -30,8 +30,9 @@ export const isMarketTrade = (trade: InsiderTrade) => trade.code === "P" || trad
 /** What a reader has to know about one line before reading its figures. */
 export function tradeNotes(trade: InsiderTrade): { label: string; title: string }[] {
   const notes = [];
-  if (trade.planned) {
-    notes.push({ label: "Plan", title: "Under a Rule 10b5-1 plan, set up before the day of the trade" });
+  // A form carries one mark for all its lines, and it speaks of trades, not of awards or tax.
+  if (trade.planned && isMarketTrade(trade)) {
+    notes.push({ label: "Plan", title: "The form says it was made under a Rule 10b5-1 plan, set up in advance" });
   }
   if (trade.amendment) {
     notes.push({ label: "Amendment", title: "Corrects an earlier form. Listed, but not added to the totals" });

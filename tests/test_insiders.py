@@ -120,13 +120,15 @@ def test_totals_by_month_and_by_person():
         line(accession="a-3", code="G", owner_key="cik:3"),
     ]
     trades = engine.trades(rows)
-    months = engine.by_month(trades, date(2025, 12, 20), date(2026, 3, 31))
+    months = engine.by_month(trades, date(2025, 12, 20), date(2026, 3, 31), date(2025, 12, 20))
     assert [(m["month"].isoformat(), m["sales"]) for m in months] == [
         ("2025-12-01", 0),
         ("2026-01-01", 9900),
         ("2026-02-01", 0),
         ("2026-03-01", 1000),
     ]
+    partly = engine.by_month(trades, date(2025, 12, 20), date(2026, 3, 31), date(2026, 2, 10))
+    assert [(m["loaded"], m["sales"]) for m in partly] == [(False, None), (False, None), (True, 0), (True, 1000)]
     people = engine.by_person(trades)
     assert [p["name"] for p in people] == ["Roe Kim", "Doe Sam"]  # the giver of a gift did not trade
     assert people[0]["sales"]["value"] == 9900 and people[0]["last_trade"] == date(2026, 1, 5)

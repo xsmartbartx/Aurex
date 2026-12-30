@@ -122,8 +122,11 @@ def _side(items: Sequence[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def by_month(items: Sequence[dict[str, Any]], start: date, end: date) -> list[dict[str, Any]]:
-    """Value bought and sold in each month from ``start`` to ``end``, the months without a trade included."""
+def by_month(
+    items: Sequence[dict[str, Any]], start: date, end: date, covered_since: date | None
+) -> list[dict[str, Any]]:
+    """Value bought and sold in each month from ``start`` to ``end``, the months without a trade included. A month
+    before the first covered day is not ``loaded``: it has no figures, which is not the same as no trades."""
     months: dict[tuple[int, int], list[dict[str, Any]]] = {}
     year, month = start.year, start.month
     while (year, month) <= (end.year, end.month):
@@ -134,8 +137,11 @@ def by_month(items: Sequence[dict[str, Any]], start: date, end: date) -> list[di
             months[at].append(trade)
     result = []
     for (year, month), inside in months.items():
-        sides = {name: _side([t for t in inside if t["code"] == code])["value"] for name, code in _SIDES}
-        result.append({"month": date(year, month, 1), **sides})
+        loaded = covered_since is not None and (year, month) >= (covered_since.year, covered_since.month)
+        sides = {
+            name: _side([t for t in inside if t["code"] == code])["value"] if loaded else None for name, code in _SIDES
+        }
+        result.append({"month": date(year, month, 1), "loaded": loaded, **sides})
     return result
 
 

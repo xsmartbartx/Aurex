@@ -87,7 +87,7 @@ def company(session: Session, scope: Scope, entity_id: UUID, *, days: int, on: d
         "days": days,
         "engine_version": ENGINE_VERSION,
         "summary": engine.summary(items),
-        "months": engine.by_month(items, start, end),
+        "months": engine.by_month(items, start, end, entity.insiders_since),
         "people": engine.by_person(items),
         "trades": items[:MAX_TRADES],
         "trades_total": len(items),

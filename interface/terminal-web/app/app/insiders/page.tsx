@@ -30,18 +30,23 @@ function sideTitle(side: InsiderSide): string {
   return `${side.trades} ${side.trades === 1 ? "trade" : "trades"} by ${people(side)}${unpriced}`;
 }
 
-function Side({ side }: { side: InsiderSide }) {
+const NONE = <span className="text-faint">0</span>;
+const UNREAD = <span className="text-faint" title="No filings from this period are loaded">—</span>;
+
+function Side({ side, unread }: { side: InsiderSide; unread: boolean }) {
   return (
     <>
       <td className="num border-l border-line py-1 pr-2 text-right whitespace-nowrap text-fg" title={sideTitle(side)}>
-        {side.trades ? fmtFigure(side.value) : <span className="text-faint">0</span>}
+        {unread ? UNREAD : side.trades ? fmtFigure(side.value) : NONE}
       </td>
       <td className="py-1 pr-2 text-right text-[11px] whitespace-nowrap text-dim">{side.trades ? people(side) : ""}</td>
     </>
   );
 }
 
-function Companies({ rows, chosen, onChoose }: { rows: InsiderRow[]; chosen: string | null; onChoose: (id: string) => void }) {
+function Companies({ rows, day, chosen, onChoose }: {
+  rows: InsiderRow[]; day: string; chosen: string | null; onChoose: (id: string) => void;
+}) {
   const [sort, setSort] = useState<Sort>({ key: "sales", descending: true });
   const sortable = useMemo(() => rows.map((row) => {
     const value = (v: number | null) => (v === null ? null : { value: v });
@@ -51,7 +56,7 @@ function Companies({ rows, chosen, onChoose }: { rows: InsiderRow[]; chosen: str
     setSort(sort?.key !== key ? { key, descending: true } : sort.descending ? { key, descending: false } : null);
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[640px] border-collapse text-[12px]">
+      <table className="w-full border-collapse text-[12px] sm:min-w-[640px]">
         <thead className="text-[10.5px] tracking-wide text-faint uppercase">
           <tr className="border-b border-line">
             <th className="py-1.5 pl-3 text-left font-normal">Company</th>
@@ -74,13 +79,15 @@ function Companies({ rows, chosen, onChoose }: { rows: InsiderRow[]; chosen: str
           </tr>
         </thead>
         <tbody>
-          {sortRows(sortable, sort).map(({ row }) => (
+          {sortRows(sortable, sort).map(({ row }) => {
+            const unread = row.covered_since === null || row.covered_since > day;
+            return (
             <tr key={row.id} className={cx("border-b border-line hover:bg-raised", chosen === row.id && "bg-hover")}>
               <td className="max-w-56 py-1 pl-3">
                 <button type="button" onClick={() => onChoose(row.id)} aria-pressed={chosen === row.id}
                         className="flex w-full min-w-0 items-center gap-2 text-left" title={row.name}>
                   <span className={cx("num font-medium", chosen === row.id ? "text-gold" : "text-fg")}>{label(row)}</span>
-                  {row.ticker && <span className="truncate text-faint">{row.name}</span>}
+                  {row.ticker && <span className="hidden truncate text-faint sm:inline">{row.name}</span>}
                   {row.demonstration && <Badge tone="demo">Demo</Badge>}
                   {!row.covered && (
                     <span className="shrink-0 text-[10.5px] whitespace-nowrap text-warn"
@@ -90,17 +97,18 @@ function Companies({ rows, chosen, onChoose }: { rows: InsiderRow[]; chosen: str
                   )}
                 </button>
               </td>
-              <Side side={row.purchases} />
-              <Side side={row.sales} />
+              <Side side={row.purchases} unread={unread} />
+              <Side side={row.sales} unread={unread} />
               <td className="num border-l border-line py-1 pr-2 text-right whitespace-nowrap text-fg">
-                {row.purchases.trades + row.sales.trades ? fmtFigure(row.net_value) : <span className="text-faint">0</span>}
+                {unread ? UNREAD : row.purchases.trades + row.sales.trades ? fmtFigure(row.net_value) : NONE}
               </td>
               <td className="num border-l border-line py-1 pr-2 text-right text-dim">
                 {row.sales.trades ? fmtFigure(row.sales.planned_share, "percent") : ""}
               </td>
               <td className="num py-1 pr-3 text-right text-[11px] whitespace-nowrap text-faint">{fmtDate(row.last_filed)}</td>
             </tr>
-          ))}
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -111,7 +119,7 @@ function People({ detail }: { detail: InsiderDetail }) {
   if (!detail.people.length) return null;
   return (
     <div className="overflow-x-auto border-t border-line">
-      <table className="w-full min-w-[420px] border-collapse text-[12px]">
+      <table className="w-full border-collapse text-[12px]">
         <thead className="text-[10.5px] tracking-wide text-faint uppercase">
           <tr className="border-b border-line">
             <th className="py-1.5 pl-3 text-left font-normal">Insider</th>
@@ -123,7 +131,7 @@ function People({ detail }: { detail: InsiderDetail }) {
         <tbody>
           {detail.people.map((person) => (
             <tr key={person.owner_key} className="border-b border-line/60">
-              <td className="max-w-64 truncate py-1 pl-3" title={`${person.name}, ${person.role}`}>
+              <td className="w-full max-w-0 truncate py-1 pr-2 pl-3" title={`${person.name}, ${person.role}`}>
                 <span className="text-fg">{person.name}</span> <span className="text-faint">{person.role}</span>
               </td>
               {[person.purchases, person.sales].map((side, index) => (
@@ -142,18 +150,18 @@ function People({ detail }: { detail: InsiderDetail }) {
 
 function Trades({ trades, withCompany }: { trades: InsiderTrade[]; withCompany: boolean }) {
   return (
-    <div className="overflow-x-auto">
+    <div className="max-h-[36rem] overflow-auto">
       <table className="w-full min-w-[980px] border-collapse text-[12px]">
-        <thead className="text-[10.5px] tracking-wide text-faint uppercase">
+        <thead className="sticky top-0 bg-panel text-[10.5px] tracking-wide text-faint uppercase">
           <tr className="border-b border-line">
             <th className="py-1.5 pl-3 text-left font-normal">Traded</th>
             <th className="py-1.5 pr-2 text-left font-normal">Filed</th>
             {withCompany && <th className="py-1.5 pr-2 text-left font-normal">Company</th>}
             <th className="py-1.5 pr-2 text-left font-normal">Insider</th>
             <th className="py-1.5 pr-2 text-left font-normal">Type</th>
+            <th className="py-1.5 pr-2 text-right font-normal">Value</th>
             <th className="py-1.5 pr-2 text-right font-normal">Shares</th>
             <th className="py-1.5 pr-2 text-right font-normal">Price</th>
-            <th className="py-1.5 pr-2 text-right font-normal">Value</th>
             <th className="py-1.5 pr-2 text-right font-normal" title="Shares of this class held after the trade, in the same form of ownership">Held after</th>
             <th className="py-1.5 pr-3 text-right font-normal">Form</th>
           </tr>
@@ -178,6 +186,7 @@ function Trades({ trades, withCompany }: { trades: InsiderTrade[]; withCompany: 
                   {tradeNotes(trade).map((note) => <Badge key={note.label} title={note.title}>{note.label}</Badge>)}
                 </span>
               </td>
+              <td className="num py-1 pr-2 text-right text-fg">{fmtFigure(trade.value)}</td>
               <td className="num py-1 pr-2 text-right text-fg"
                   title={trade.lines > 1 ? `Filled in ${trade.lines} parts` : undefined}>
                 {trade.acquired ? "+" : "−"}{fmtNumber(trade.shares, 0)}
@@ -185,7 +194,6 @@ function Trades({ trades, withCompany }: { trades: InsiderTrade[]; withCompany: 
               <td className="num py-1 pr-2 text-right text-dim" title={trade.lines > 1 ? "Average of the parts" : undefined}>
                 {fmtNumber(trade.price, 2)}
               </td>
-              <td className="num py-1 pr-2 text-right text-fg">{fmtFigure(trade.value)}</td>
               <td className="num py-1 pr-2 text-right text-dim" title={trade.direct ? "Held directly" : "Held indirectly, for example through a trust"}>
                 {fmtNumber(trade.shares_after, 0)}{trade.direct ? "" : " (ind.)"}
               </td>
@@ -231,6 +239,12 @@ export default function InsidersPage() {
   const all = (data?.latest ?? []).filter((trade) => trade.company && visible.has(trade.company.id));
   const own = (detail.data?.trades ?? []).filter((trade) => kinds === "every" || isMarketTrade(trade));
   const trades = scope === "all" ? all : own;
+  const listed = scope === "all"
+    ? { shown: all.length, total: rows.reduce((sum, row) => sum + row.purchases.trades + row.sales.trades, 0) }
+    : detail.data && { shown: detail.data.trades.length, total: detail.data.trades_total };
+  const nothing = (since: string | null | undefined) =>
+    since && data && since <= data.date ? "No purchases or sales were reported in this period"
+      : "No filings from this period are loaded";
   const summary = detail.data?.summary;
   const other = Object.entries(summary?.other ?? {});
 
@@ -271,7 +285,7 @@ export default function InsidersPage() {
                          .map((s) => <ProvenanceLine key={s.dataset} provenance={s} asOf={day || null} />)}
                      </div>
                    }>
-              <Companies rows={rows} chosen={chosen?.id ?? null} onChoose={(id) => { setPicked(id); setScope("company"); }} />
+              <Companies rows={rows} day={data.date} chosen={chosen?.id ?? null} onChoose={(id) => { setPicked(id); setScope("company"); }} />
             </Panel>
             <Panel title={chosen ? `${label(chosen)} by month` : "By month"}
                    actions={chosen && (
@@ -280,7 +294,7 @@ export default function InsidersPage() {
                      </Link>
                    )}>
               {detail.error ? <ErrorNote error={detail.error} onRetry={detail.reload} /> : !detail.data ? <Skeleton rows={8} />
-                : detail.data.people.length === 0 ? <Empty title="No purchases or sales were reported in this period" /> : (
+                : detail.data.people.length === 0 ? <Empty title={nothing(detail.data.company.covered_since)} /> : (
                   <>
                     <MonthlyTrades months={detail.data.months} />
                     <People detail={detail.data} />
@@ -309,10 +323,10 @@ export default function InsidersPage() {
                  }>
             {scope === "company" && !detail.data ? (detail.error ? <ErrorNote error={detail.error} onRetry={detail.reload} /> : <Skeleton rows={6} />)
               : trades.length ? <Trades trades={trades} withCompany={scope === "all"} />
-              : <Empty title="No purchases or sales were reported in this period" />}
-            {scope === "company" && detail.data && detail.data.trades_total > detail.data.trades.length && (
-              <p className="px-3 py-2 text-[11px] text-faint">
-                The latest {detail.data.trades.length} of {detail.data.trades_total} transactions. The totals cover all of them.
+              : <Empty title={nothing(chosen?.covered_since)} />}
+            {listed && listed.total > listed.shown && (
+              <p className="border-t border-line px-3 py-2 text-[11px] text-faint">
+                The latest {listed.shown} of {listed.total} transactions in this period. The totals cover all of them.
               </p>
             )}
           </Panel>

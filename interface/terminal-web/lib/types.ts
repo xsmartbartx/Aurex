@@ -301,7 +301,7 @@ export type InsiderOverview = {
   date: string; since: string; days: number; engine_version: string; companies: InsiderRow[]; latest: InsiderTrade[];
   sources: Provenance[];
 };
-export type InsiderMonth = { month: string; purchases: number | null; sales: number | null };
+export type InsiderMonth = { month: string; loaded: boolean; purchases: number | null; sales: number | null };
 export type InsiderPerson = {
   owner_key: string; name: string; role: string; last_trade: string; purchases: InsiderSide; sales: InsiderSide;
 };
