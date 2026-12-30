@@ -7,17 +7,31 @@ not configured and makes no request.
 
 import json
 import re
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from html.parser import HTMLParser
 from typing import Any
+from xml.etree.ElementTree import Element  # noqa: S405 - a type; parsing goes through parse_xml
 
-from core.canonical import Batch, DocumentIn, EntityIn, EventIn, FactIn, InstrumentIn
+from pydantic import ValidationError as PydanticValidationError
+
+from core.canonical import (
+    Batch,
+    DocumentIn,
+    EntityIn,
+    EventIn,
+    FactIn,
+    InsiderCoverageIn,
+    InsiderFilingIn,
+    InsiderTransactionIn,
+    InstrumentIn,
+)
 from core.concepts import CONCEPTS
 from core.config import get_settings
 from core.errors import AurexError, ProviderError, ValidationFailure
 from core.types import InstrumentType
 from modules.integration.http import fetch
+from modules.integration.markup import parse_xml
 from modules.logging import Severity, log
 from modules.validation import Lenient, validate
 
@@ -105,6 +119,7 @@ class _Recent(Lenient):
 
 class _Filings(Lenient):
     recent: _Recent
+    files: list[dict[str, Any]] = []  # older filings, in files of their own
 
 
 class _Submissions(Lenient):
@@ -160,16 +175,25 @@ def _submissions(cik: str) -> _Submissions:
     return validate(_Submissions, _json(f"https://data.sec.gov/submissions/CIK{cik}.json"), what="SEC submissions")
 
 
+def _registrants(config: dict[str, Any]) -> tuple[str, list[str]]:
+    """The number a company files under now, and those of the registrants it took the place of."""
+    successors = config.get("successors") or {}
+    cik = cik10(config["cik"])
+    cik = successors.get(cik, cik)
+    return cik, sorted(old for old, new in successors.items() if new == cik)
+
+
+def company_key(config: dict[str, Any]) -> str:
+    return f"cik:{_registrants(config)[0]}"
+
+
 def fetch_company(config: dict[str, Any], since: date | None) -> Batch:
     """Profile, recent filings and reported facts for one company (``config['cik']``).
 
     ``config['successors']`` maps a former registrant to the one that took its place. The two are one company: it
     carries the number, name and ticker of the successor, and the filings and facts of both.
     """
-    successors = config.get("successors") or {}
-    cik = cik10(config["cik"])
-    cik = successors.get(cik, cik)
-    former = sorted(old for old, new in successors.items() if new == cik)
+    cik, former = _registrants(config)
     key = f"cik:{cik}"
     sub = _submissions(cik)
     ticker = sub.tickers[0].upper() if sub.tickers else None
@@ -295,3 +319,134 @@ def _facts(cik: str, key: str) -> list[FactIn]:
                     seen.add(identity)
                     facts.append(fact)
     return facts
+
+
+# --- Insider transactions (Form 4) ----------------------------------------------------------------
+
+INSIDER_FORMS = {"4", "4/A"}
+MAX_UNREADABLE = 3  # filings of one run; more of them means that the layout changed
+
+
+def fetch_insiders(config: dict[str, Any], since: date | None) -> Batch:
+    """Trades in one company's shares (``config['cik']``) that its insiders filed in the last ``config['days']``.
+
+    One run reads at most ``config['max_new']`` new filings, the latest first. Until the rest is read, the coverage
+    starts after the newest filing left out.
+    """
+    cik, former = _registrants(config)
+    key = f"cik:{cik}"
+    start = datetime.now(UTC).date() - timedelta(days=int(config.get("days", 365)))
+    known = config.get("known_filings") or set()
+    listed: dict[str, tuple[date, str, str, datetime]] = {}  # accession -> filed, form, url, published
+    covered = start
+    for registrant in (cik, *former):
+        filings = _submissions(registrant).filings
+        recent = filings.recent
+        if filings.files and recent.filingDate:  # the oldest day listed can continue in the next file
+            covered = max(covered, date.fromisoformat(min(recent.filingDate)) + timedelta(days=1))
+        for i, accession in enumerate(recent.accessionNumber):
+            filed = date.fromisoformat(recent.filingDate[i])
+            if recent.form[i] not in INSIDER_FORMS or filed < start or accession in known or accession in listed:
+                continue
+            folder = f"https://www.sec.gov/Archives/edgar/data/{int(registrant)}/{accession.replace('-', '')}"
+            accepted = recent.acceptanceDateTime[i] if i < len(recent.acceptanceDateTime) else ""
+            listed[accession] = (
+                filed,
+                recent.form[i],
+                f"{folder}/{recent.primaryDocument[i]}",
+                _when(accepted, recent.filingDate[i]),
+            )
+    newest_first = sorted(listed.items(), key=lambda item: item[1][3], reverse=True)
+    limit = int(config.get("max_new", 200))
+    batch = Batch()
+    unreadable = 0
+    for accession, (filed, form, url, published) in newest_first[:limit]:
+        # The listed address is the page for readers; the data has the same name one folder up.
+        raw = _get(re.sub(r"/xslF345[^/]*/", "/", url), max_bytes=5 * 1024 * 1024)
+        try:
+            batch.insider_filings.append(
+                _insider_filing(
+                    parse_xml(raw, "Form 4"),
+                    {cik, *former},
+                    {
+                        "entity_key": key,
+                        "accession": accession,
+                        "form": form,
+                        "url": url,
+                        "filed_on": filed,
+                        "filed_at": published,
+                    },
+                )
+            )
+        except (AurexError, PydanticValidationError, ValueError, InvalidOperation) as exc:
+            unreadable += 1
+            log(
+                "datalab", "sec.insider_filing_unreadable", Severity.WARN, accession=accession, error=type(exc).__name__
+            )
+    if unreadable > MAX_UNREADABLE:
+        raise ValidationFailure("SEC ownership filings changed their layout", details={"unreadable": unreadable})
+    left = newest_first[limit:]
+    if left:
+        covered = max(covered, left[0][1][0] + timedelta(days=1))
+    batch.insider_coverage.append(
+        InsiderCoverageIn(entity_key=key, since=covered, complete=not left, unreadable=unreadable)
+    )
+    return batch
+
+
+def _text(node: Element, path: str) -> str:
+    """The text at a path, or of the ``value`` below it: the schema wraps figures that may carry a footnote."""
+    found = node.find(path)
+    if found is None:
+        return ""
+    return " ".join((found.findtext("value") or found.text or "").split())
+
+
+def _flag(node: Element, path: str) -> bool | None:
+    value = _text(node, path).lower()
+    return None if not value else value in ("1", "true")
+
+
+def _amount(node: Element, path: str) -> Decimal | None:
+    value = _text(node, path)
+    return Decimal(value) if value else None
+
+
+def _insider_filing(root: Element, issuers: set[str], known: dict[str, Any]) -> InsiderFilingIn:
+    owners = root.findall("reportingOwner")
+    if root.tag != "ownershipDocument" or not owners:
+        raise ValidationFailure("Not an ownership document")
+    owner, relation = owners[0], "reportingOwnerRelationship/"
+    about_company = cik10(_text(root, "issuer/issuerCik")) in issuers
+    amends = _text(root, "dateOfOriginalSubmission")
+    lines = root.findall("nonDerivativeTable/nonDerivativeTransaction") if about_company else []
+    return InsiderFilingIn(
+        **known,
+        about_company=about_company,
+        owner_key=f"cik:{cik10(_text(owner, 'reportingOwnerId/rptOwnerCik'))}",
+        owner_name=_text(owner, "reportingOwnerId/rptOwnerName")[:200],
+        joint_owners=len(owners) - 1,
+        is_director=bool(_flag(owner, relation + "isDirector")),
+        is_officer=bool(_flag(owner, relation + "isOfficer")),
+        is_ten_percent_owner=bool(_flag(owner, relation + "isTenPercentOwner")),
+        title=(_text(owner, relation + "officerTitle") or _text(owner, relation + "otherText"))[:200],
+        planned=_flag(root, "aff10b5One"),
+        amends=date.fromisoformat(amends[:10]) if amends else None,
+        transactions=[_insider_transaction(line) for line in lines],
+    )
+
+
+def _insider_transaction(line: Element) -> InsiderTransactionIn:
+    acquired = _text(line, "transactionAmounts/transactionAcquiredDisposedCode")
+    if acquired not in ("A", "D"):
+        raise ValidationFailure("Transaction without a direction")
+    return InsiderTransactionIn(
+        security=_text(line, "securityTitle")[:200],
+        traded_on=date.fromisoformat(_text(line, "transactionDate")[:10]),
+        code=_text(line, "transactionCoding/transactionCode"),
+        acquired=acquired == "A",
+        shares=_amount(line, "transactionAmounts/transactionShares"),
+        price=_amount(line, "transactionAmounts/transactionPricePerShare") or None,  # 0 stands for no price
+        shares_after=_amount(line, "postTransactionAmounts/sharesOwnedFollowingTransaction"),
+        direct=_text(line, "ownershipNature/directOrIndirectOwnership") != "I",
+    )

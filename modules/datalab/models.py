@@ -112,6 +112,8 @@ class Entity(IdMixin, CreatedMixin, Base):
     dataset_id: Mapped[UUID] = mapped_column(ForeignKey("datasets.id"))
     tracked: Mapped[bool] = mapped_column(Boolean, default=False)  # fundamentals and filings are ingested
     facts_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    insiders_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    insiders_since: Mapped[date | None] = mapped_column(Date)  # insider filings are complete from this day
 
 
 class Instrument(IdMixin, CreatedMixin, Base):
@@ -260,6 +262,51 @@ class CalendarEvent(IdMixin, Base):
     entity_id: Mapped[UUID | None] = mapped_column(ForeignKey("entities.id"))
     series_id: Mapped[UUID | None] = mapped_column(ForeignKey("series.id"))
     meta: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+
+
+class InsiderFiling(IdMixin, Base):
+    """One Form 4: what a director, officer or large owner reported about their shares in the company."""
+
+    __tablename__ = "insider_filings"
+    __table_args__ = (
+        UniqueConstraint("entity_id", "accession"),
+        Index("ix_insider_filings_entity_filed", "entity_id", "filed_on"),
+    )
+
+    entity_id: Mapped[UUID] = mapped_column(ForeignKey("entities.id", ondelete="CASCADE"))
+    dataset_id: Mapped[UUID] = mapped_column(ForeignKey("datasets.id"))
+    accession: Mapped[str] = mapped_column(String(30))
+    # False: the company is the owner of shares in another one. Kept so the filing is not read again on every run.
+    about_company: Mapped[bool] = mapped_column(Boolean, default=True)
+    form: Mapped[str] = mapped_column(String(12))
+    filed_on: Mapped[date] = mapped_column(Date)  # the day the trades became known
+    filed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    url: Mapped[str | None] = mapped_column(String(600))
+    owner_key: Mapped[str] = mapped_column(String(40))
+    owner_name: Mapped[str] = mapped_column(String(200))
+    joint_owners: Mapped[int] = mapped_column(Integer, default=0)
+    is_director: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_officer: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_ten_percent_owner: Mapped[bool] = mapped_column(Boolean, default=False)
+    title: Mapped[str] = mapped_column(String(200), default="")
+    planned: Mapped[bool | None] = mapped_column(Boolean)  # Rule 10b5-1 plan
+    amends: Mapped[date | None] = mapped_column(Date)
+    ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class InsiderTransaction(Base):
+    __tablename__ = "insider_transactions"
+
+    filing_id: Mapped[UUID] = mapped_column(ForeignKey("insider_filings.id", ondelete="CASCADE"), primary_key=True)
+    ordinal: Mapped[int] = mapped_column(Integer, primary_key=True)
+    security: Mapped[str] = mapped_column(String(200))
+    traded_on: Mapped[date] = mapped_column(Date)
+    code: Mapped[str] = mapped_column(String(1))
+    acquired: Mapped[bool] = mapped_column(Boolean)
+    shares: Mapped[Decimal] = mapped_column(Numeric(30, 6))
+    price: Mapped[Decimal | None] = mapped_column(Numeric(30, 6))
+    shares_after: Mapped[Decimal | None] = mapped_column(Numeric(30, 6))
+    direct: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class DatasetUsage(Base):

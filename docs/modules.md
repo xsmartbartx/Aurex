@@ -36,6 +36,13 @@ Company comparison (`GET /intelligence/companies/compare?basis=&date=`, history 
   year are gaps, never estimates.
 - Figures repeated in proxy and information statements (schedules 14A and 14C) are not used.
 
+Insider transactions (`GET /intelligence/insiders?days=&date=`, one company at `/companies/{id}/insiders`):
+- A trade counts from the day it was filed. Parts of one trade in a filing are added up at their average price.
+- Totals hold purchases (code P) and sales (code S) only. Awards, exercises, tax withholding and gifts are apart.
+- A line of an amended form (4/A) is listed but not added, because the form does not say which line it corrects. A
+  block that related owners report separately counts once. A trade without a price leaves its total empty.
+- `covered_since` is the first day from which every filing was read. Owners' addresses are not stored.
+
 ### Portfolio (`modules/portfolio`)
 Virtual portfolios and transactions (manual or CSV), average-cost accounting, valuation in a base currency
 with ECB rates, time-weighted return, benchmark, exposures, concentration, limits, scenarios.

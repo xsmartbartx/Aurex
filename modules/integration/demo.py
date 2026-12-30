@@ -10,10 +10,29 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
-from core.canonical import Batch, DocumentIn, EntityIn, EventIn, FactIn, InstrumentIn, ObservationIn, SeriesIn
+from core.canonical import (
+    Batch,
+    DocumentIn,
+    EntityIn,
+    EventIn,
+    FactIn,
+    InsiderCoverageIn,
+    InsiderFilingIn,
+    InsiderTransactionIn,
+    InstrumentIn,
+    ObservationIn,
+    SeriesIn,
+)
 from core.types import InstrumentType, QualityStatus
 
 START = date(2019, 1, 2)
+INSIDERS_START = date(2025, 1, 1)
+# fictional people: name, title (none for a member of the board)
+INSIDERS = [
+    ("Marlow Avery", "Chief Executive Officer"),
+    ("Quill Jordan", "Chief Financial Officer"),
+    ("Voss Riley", ""),
+]
 # symbol, name, sector, start price, drift, volatility, revenue (USD m), net margin, debt/equity, rate beta
 COMPANIES = [
     ("NWND", "Northwind Industrial", "Industrials", 48.0, 0.07, 0.24, 9200, 0.08, 0.9, -0.6),
@@ -84,6 +103,7 @@ def fetch(config: dict[str, Any], since: date | None) -> Batch:
         )
         rng = random.Random(f"aurex-demo-{symbol}")  # noqa: S311 - simulation, not security
         price = price0
+        closes: dict[date, float] = {}
         for day in _business_days(START, last_complete):
             shock = rng.gauss(0, 1)
             previous = price
@@ -94,6 +114,7 @@ def fetch(config: dict[str, Any], since: date | None) -> Batch:
             low = min(open_, price) * (1 - spread)
             volume = int(rng.lognormvariate(13.5, 0.5))
             index_levels[day] = index_levels.get(day, 0.0) + price / price0 * 100 / len(COMPANIES)
+            closes[day] = price
             if since and day < since:
                 continue
             batch.observations.append(
@@ -110,6 +131,8 @@ def fetch(config: dict[str, Any], since: date | None) -> Batch:
                 )
             )
         batch.facts.extend(_facts(key, symbol, revenue, margin, leverage, today))
+        batch.insider_filings.extend(_insider_filings(key, symbol, closes))
+        batch.insider_coverage.append(InsiderCoverageIn(entity_key=key, since=INSIDERS_START))
         batch.documents.extend(_reports(key, symbol, name, sector, revenue, margin, leverage, rate_beta, today))
     batch.instruments.append(
         InstrumentIn(
@@ -155,6 +178,50 @@ def fetch(config: dict[str, Any], since: date | None) -> Batch:
             )
         )
     return batch
+
+
+def _insider_filings(key: str, symbol: str, closes: dict[date, float]) -> list[InsiderFilingIn]:
+    """A trade by one of the insiders in most months: a sale, less often a purchase or shares withheld for tax."""
+    rng = random.Random(f"aurex-demo-insiders-{symbol}")  # noqa: S311
+    filings: list[InsiderFilingIn] = []
+    held = {name: rng.randrange(40_000, 200_000) for name, _ in INSIDERS}
+    months = sorted({(day.year, day.month) for day in closes if day >= INSIDERS_START})
+    for year, month in months:
+        name, title = rng.choice(INSIDERS)
+        code = rng.choices(("S", "P", "F", ""), weights=(4, 2, 2, 2))[0]
+        planned, shares, position = rng.random() < 0.6, rng.randrange(200, 6000), rng.randrange(0, 18)
+        days = [day for day in closes if (day.year, day.month) == (year, month)]
+        if not code or position >= len(days) - 1:
+            continue  # nothing this month, or the month is not far enough for the day drawn
+        traded_on, filed_on = days[position], days[position + 1]
+        held[name] += shares if code == "P" else -shares
+        filings.append(
+            InsiderFilingIn(
+                entity_key=key,
+                accession=f"DEMO-{symbol}-{year}-{month:02d}-4",
+                form="4",
+                filed_on=filed_on,
+                filed_at=datetime.combine(filed_on, time(21, 0, tzinfo=UTC)),
+                owner_key=f"demo:{symbol}:{name.split()[0].lower()}",
+                owner_name=name,
+                is_director=not title,
+                is_officer=bool(title),
+                title=title,
+                planned=planned and code == "S",
+                transactions=[
+                    InsiderTransactionIn(
+                        security="Common Stock",
+                        traded_on=traded_on,
+                        code=code,
+                        acquired=code == "P",
+                        shares=Decimal(shares),
+                        price=_dec(closes[traded_on], 2),
+                        shares_after=Decimal(held[name]),
+                    )
+                ],
+            )
+        )
+    return filings
 
 
 def _fiscal_years(today: date) -> list[int]:

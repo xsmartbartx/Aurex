@@ -23,6 +23,8 @@ from modules.datalab.models import (
     Document,
     Entity,
     Fact,
+    InsiderFiling,
+    InsiderTransaction,
     Instrument,
     LicenseRecord,
     Observation,
@@ -482,6 +484,58 @@ def facts_by_entity(
     return grouped
 
 
+# --- Insider transactions -------------------------------------------------------------------------
+
+_FILING_COLUMNS = (
+    "accession",
+    "form",
+    "filed_on",
+    "filed_at",
+    "url",
+    "owner_key",
+    "owner_name",
+    "joint_owners",
+    "is_director",
+    "is_officer",
+    "is_ten_percent_owner",
+    "title",
+    "planned",
+    "amends",
+)
+_LINE_COLUMNS = ("ordinal", "security", "traded_on", "code", "acquired", "shares", "price", "shares_after", "direct")
+
+
+def insider_lines(
+    session: Session, scope: Scope, entity_ids: Sequence[UUID], *, start: date, as_of: date
+) -> tuple[dict[UUID, list[dict[str, Any]]], list[Provenance]]:
+    """Lines of insider filings about each company, traded from ``start`` and filed by ``as_of``, with their sources."""
+    channel = channel_for(scope)
+    catalog = allowed(session, scope, channel)
+    columns = [getattr(InsiderFiling, n) for n in _FILING_COLUMNS] + [
+        getattr(InsiderTransaction, n) for n in _LINE_COLUMNS
+    ]
+    stmt = (
+        select(InsiderFiling.entity_id, InsiderFiling.dataset_id, *columns)
+        .join(InsiderTransaction, InsiderTransaction.filing_id == InsiderFiling.id)
+        .where(
+            InsiderFiling.entity_id.in_(entity_ids),
+            InsiderFiling.dataset_id.in_(catalog),
+            InsiderFiling.about_company.is_(True),
+            InsiderFiling.filed_on <= as_of,
+            InsiderTransaction.traded_on.between(start, as_of),
+        )
+    )
+    grouped: dict[UUID, list[dict[str, Any]]] = {}
+    sources: dict[UUID, Provenance] = {}
+    names = _FILING_COLUMNS + _LINE_COLUMNS
+    for entity_id, dataset_id, *values in session.execute(stmt):
+        if dataset_id not in sources:
+            sources[dataset_id] = provenance(*catalog[dataset_id])
+            count_usage(session, scope, dataset_id, channel)
+        grouped.setdefault(entity_id, []).append(dict(zip(names, values, strict=True)))
+    return grouped, list(sources.values())
+
+
 # --- Documents ------------------------------------------------------------------------------------
 
 
@@ -653,6 +707,9 @@ def list_datasets(session: Session, scope: Scope) -> list[DatasetOut]:
             "series": session.scalar(select(func.count()).select_from(Series).where(Series.dataset_id == dataset.id)),
             "documents": session.scalar(
                 select(func.count()).select_from(Document).where(Document.dataset_id == dataset.id)
+            ),
+            "insider_filings": session.scalar(
+                select(func.count()).select_from(InsiderFiling).where(InsiderFiling.dataset_id == dataset.id)
             ),
         }
         item = DatasetOut.model_validate(

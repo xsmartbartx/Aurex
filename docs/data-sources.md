@@ -16,6 +16,7 @@ License register) is the source of truth the system enforces.
 | `ecb-press` | European Central Bank | Titles and links of press releases, speeches and interviews | delayed | public | titles and links only |
 | `sec-index` | U.S. SEC (EDGAR) | Companies with tickers | historical | public | all |
 | `sec-companies` | U.S. SEC (EDGAR) | Filings (10-K, 10-Q, 8-K, 20-F) and XBRL facts for tracked companies | delayed | public | all |
+| `sec-insiders` | U.S. SEC (EDGAR) | Purchases, sales and other share transactions of directors, officers and 10% owners (Form 4, Table I) for tracked companies, from one year before the first import | delayed | public | all |
 | `uploads-*` | The customer | Documents uploaded by one organization | historical | tenant private | not sent to external models |
 
 ## Obligations

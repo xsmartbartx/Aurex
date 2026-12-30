@@ -89,7 +89,16 @@ def tenant_tables() -> dict[str, str]:
     }
 
 
-_READ_ONLY_FOR_APP = ("license_records", "connector_runs", "entities", "facts", "calendar_events", "jobs")
+_READ_ONLY_FOR_APP = (
+    "license_records",
+    "connector_runs",
+    "entities",
+    "facts",
+    "calendar_events",
+    "insider_filings",
+    "insider_transactions",
+    "jobs",
+)
 _CURRENT = "NULLIF(current_setting('app.tenant_id', true), '')::uuid"
 
 
