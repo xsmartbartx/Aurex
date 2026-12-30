@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from core.config import Settings, get_settings
 from core.db import system_session
+from core.errors import Unauthenticated
 from interface.api.main import app
 from modules.logging.audit import AuditEvent
 from pipelines import worker
@@ -105,8 +106,9 @@ def test_pushes_change_the_linked_workspace_and_old_ones_do_not(make_account):
 def test_only_signed_fresh_and_valid_pushes_are_accepted(nexora):
     org_id, now = new_org(), int(time.time())
     assert push(org_id, "pro", secret="w" * 48).status_code == 401
-    assert push(org_id, "pro", stamp=now - 301).status_code == 401
-    assert push(org_id, "pro", stamp=now + 301).status_code == 401
+    # Well past the limit: the server reads its own clock, some time after this test did.
+    assert push(org_id, "pro", stamp=now - 900).status_code == 401
+    assert push(org_id, "pro", stamp=now + 900).status_code == 401
     bare = TestClient(app).post("/api/internal/org-plan", content="{}")
     assert bare.status_code == 401
     odd = TestClient(app).post(
@@ -129,6 +131,15 @@ def test_only_signed_fresh_and_valid_pushes_are_accepted(nexora):
         assert session.get(NexoraOrgPlan, org_id) is None
     nexora.nexora_sync_secret = "short"
     assert push(org_id, "pro", secret="short").status_code == 403
+
+
+def test_a_push_may_be_five_minutes_off_and_no_more(nexora):
+    now, body = 1_800_000_000, b"{}"
+    for off in (-300, 0, 300):
+        nexora_plans.verify_push(str(now + off), sign(f"{now + off}.{{}}"), body, now=now)
+    for off in (-301, 301):
+        with pytest.raises(Unauthenticated):
+            nexora_plans.verify_push(str(now + off), sign(f"{now + off}.{{}}"), body, now=now)
 
 
 def test_the_pull_heals_missed_pushes_and_ends_what_core_no_longer_lists(make_account, transport):
