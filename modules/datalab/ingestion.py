@@ -16,7 +16,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, aliased
 
 from core.canonical import Batch, InsiderCoverageIn
-from core.db import system_session
+from core.db import Base, system_session
 from core.errors import AurexError, NotFound, ValidationFailure
 from core.types import utcnow
 from modules.datalab import derived
@@ -190,6 +190,9 @@ def _move(session: Session, source: UUID, target: UUID) -> None:
     """Move everything stored for one company record to another, and delete the emptied record."""
     for model in (Document, CalendarEvent, Instrument):
         session.execute(update(model).where(model.entity_id == source).values(entity_id=target))
+    # Rows of other modules that say in their model that they stay with the company, such as alerts
+    for column in (c for table in Base.metadata.tables.values() for c in table.c if c.info.get("follows_company")):
+        session.execute(update(column.table).where(column == source).values({column.name: target}))
     twin = aliased(Fact)
     same = [getattr(twin, name) == getattr(Fact, name) for name in ("concept", "unit", "period_end", "accession")]
     same.append(twin.period_start.is_not_distinct_from(Fact.period_start))

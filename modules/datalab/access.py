@@ -505,17 +505,25 @@ _FILING_COLUMNS = (
 _LINE_COLUMNS = ("ordinal", "security", "traded_on", "code", "acquired", "shares", "price", "shares_after", "direct")
 
 
+def insider_columns() -> list[Any]:
+    """The columns of one reported line and its filing, in the order ``insider_line`` reads them."""
+    return [getattr(InsiderFiling, n) for n in _FILING_COLUMNS] + [
+        getattr(InsiderTransaction, n) for n in _LINE_COLUMNS
+    ]
+
+
+def insider_line(values: Sequence[Any]) -> dict[str, Any]:
+    return dict(zip(_FILING_COLUMNS + _LINE_COLUMNS, values, strict=True))
+
+
 def insider_lines(
     session: Session, scope: Scope, entity_ids: Sequence[UUID], *, start: date, as_of: date
 ) -> tuple[dict[UUID, list[dict[str, Any]]], list[Provenance]]:
     """Lines of insider filings about each company, traded from ``start`` and filed by ``as_of``, with their sources."""
     channel = channel_for(scope)
     catalog = allowed(session, scope, channel)
-    columns = [getattr(InsiderFiling, n) for n in _FILING_COLUMNS] + [
-        getattr(InsiderTransaction, n) for n in _LINE_COLUMNS
-    ]
     stmt = (
-        select(InsiderFiling.entity_id, InsiderFiling.dataset_id, *columns)
+        select(InsiderFiling.entity_id, InsiderFiling.dataset_id, *insider_columns())
         .join(InsiderTransaction, InsiderTransaction.filing_id == InsiderFiling.id)
         .where(
             InsiderFiling.entity_id.in_(entity_ids),
@@ -527,12 +535,11 @@ def insider_lines(
     )
     grouped: dict[UUID, list[dict[str, Any]]] = {}
     sources: dict[UUID, Provenance] = {}
-    names = _FILING_COLUMNS + _LINE_COLUMNS
     for entity_id, dataset_id, *values in session.execute(stmt):
         if dataset_id not in sources:
             sources[dataset_id] = provenance(*catalog[dataset_id])
             count_usage(session, scope, dataset_id, channel)
-        grouped.setdefault(entity_id, []).append(dict(zip(names, values, strict=True)))
+        grouped.setdefault(entity_id, []).append(insider_line(values))
     return grouped, list(sources.values())
 
 

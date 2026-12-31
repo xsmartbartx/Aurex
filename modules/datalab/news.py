@@ -1,0 +1,71 @@
+"""What an import brought that alerts have not looked at yet."""
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
+
+from core.types import utcnow
+from modules.datalab.access import insider_columns, insider_line
+from modules.datalab.models import Entity, InsiderFiling, InsiderTransaction
+
+# The first import of a company brings a year of filings. Only these many days of them are news.
+NEWS_DAYS = 14
+
+
+@dataclass(frozen=True)
+class InsiderNews:
+    """New insider filings of one company, with the lines around them that tell a repeated block from a new one."""
+
+    entity_id: UUID
+    company: str
+    demonstration: bool
+    arrived: dict[str, datetime]  # accession number -> when it was imported
+    lines: list[dict[str, Any]]
+
+
+def take_insider_news(session: Session) -> list[InsiderNews]:
+    """Insider filings imported since the last call. Each one is handed out once: it is marked in the caller's
+    transaction, so a failure before the notifications are stored leaves it for the next call."""
+    taken = session.execute(
+        update(InsiderFiling)
+        .where(InsiderFiling.alerts_checked_at.is_(None))
+        .values(alerts_checked_at=func.now())
+        .returning(
+            InsiderFiling.entity_id,
+            InsiderFiling.accession,
+            InsiderFiling.ingested_at,
+            InsiderFiling.filed_on,
+            InsiderFiling.about_company,
+        )
+    ).all()
+    oldest = utcnow().date() - timedelta(days=NEWS_DAYS)
+    arrived: dict[UUID, dict[str, datetime]] = {}
+    for row in taken:
+        if row.about_company and row.filed_on >= oldest:
+            arrived.setdefault(row.entity_id, {})[row.accession] = row.ingested_at
+    news = []
+    for entity in session.scalars(select(Entity).where(Entity.id.in_(arrived)).order_by(Entity.name)):
+        new = arrived[entity.id]
+        of_company = (InsiderFiling.entity_id == entity.id, InsiderFiling.about_company.is_(True))
+        lines = select(*insider_columns()).join(InsiderTransaction, InsiderTransaction.filing_id == InsiderFiling.id)
+        first = (
+            select(func.min(InsiderTransaction.traded_on))
+            .join(InsiderFiling, InsiderTransaction.filing_id == InsiderFiling.id)
+            .where(*of_company, InsiderFiling.accession.in_(new))
+            .scalar_subquery()
+        )
+        rows = session.execute(lines.where(*of_company, InsiderTransaction.traded_on >= first))
+        news.append(
+            InsiderNews(
+                entity_id=entity.id,
+                company=entity.ticker or entity.name,
+                demonstration=bool(entity.meta.get("demonstration")),
+                arrived=new,
+                lines=[insider_line(row) for row in rows],
+            )
+        )
+    return news

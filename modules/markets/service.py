@@ -17,15 +17,17 @@ from core import entitlements as ent
 from core.errors import AurexError, Conflict, NotFound, ValidationFailure
 from core.types import Role, Scope, utcnow
 from modules.datalab import access
+from modules.datalab.news import InsiderNews
 from modules.logging import record_audit
 from modules.markets.models import AlertRule, Notification, Watchlist, WatchlistItem, Workspace
-from modules.processing import ENGINE_VERSION
+from modules.processing import ENGINE_VERSION, insiders
 from modules.processing import fundamentals as fnd
 from modules.processing import series as calc
 
 RANGES = {"1M": 31, "3M": 92, "6M": 183, "YTD": None, "1Y": 366, "3Y": 1096, "5Y": 1827, "10Y": 3653, "MAX": None}
 INTERVALS = ("1D", "1W", "1M", "3M")
 CONDITIONS = ("above", "below", "crosses_above", "crosses_below", "change_pct_above", "change_pct_below")
+INSIDER_CONDITIONS = {"insider_purchase": insiders.PURCHASE, "insider_sale": insiders.SALE}
 
 
 def _range_start(range_code: str, today: date) -> date | None:
@@ -418,13 +420,21 @@ def list_alerts(session: Session, scope: Scope) -> list[dict[str, Any]]:
     )
     out = []
     for rule in rows:
+        series = prov = company = None
         try:
-            series, prov = access.series_meta(session, scope, rule.series_id)
+            if rule.series_id is not None:
+                series, prov = access.series_meta(session, scope, rule.series_id)
+            elif rule.entity_id is not None:
+                entity = access.get_entity(session, scope, rule.entity_id)
+                company = {"id": entity.id, "name": entity.name, "ticker": entity.ticker}
         except AurexError:
             continue
         out.append(
             {
                 "id": rule.id,
+                "kind": "insider" if rule.condition in INSIDER_CONDITIONS else "series",
+                "company": company,  # empty in a rule about insiders: every tracked company
+                "planned": rule.planned,
                 "series": series,
                 "provenance": prov,
                 "condition": rule.condition,
@@ -449,12 +459,9 @@ def create_alert(
     note: str = "",
     cooldown_minutes: int = 1440,
 ) -> UUID:
-    scope.require(ent.ALERTS)
-    scope.require_role(Role.ANALYST)
+    _may_add_alert(session, scope)
     if condition not in CONDITIONS:
         raise ValidationFailure("Unknown alert condition", details={"allowed": list(CONDITIONS)})
-    count = session.scalar(select(func.count()).select_from(AlertRule).where(AlertRule.tenant_id == scope.tenant_id))
-    scope.check_limit("alerts", count)
     instrument = access.get_instrument(session, scope, instrument_ref)
     series = access.primary_series(session, scope, instrument.id)
     rule = AlertRule(
@@ -467,6 +474,61 @@ def create_alert(
         note=note,
         cooldown_minutes=max(5, cooldown_minutes),
     )
+    return _add_alert(session, scope, rule)
+
+
+def create_insider_alert(
+    session: Session,
+    scope: Scope,
+    *,
+    condition: str,
+    entity_id: UUID | None,
+    least: Decimal,
+    planned: bool = True,
+    note: str = "",
+) -> UUID:
+    """Watch the trades of insiders in one company, or in every tracked one when ``entity_id`` is empty."""
+    _may_add_alert(session, scope)
+    if condition not in INSIDER_CONDITIONS:
+        raise ValidationFailure("Unknown alert condition", details={"allowed": list(INSIDER_CONDITIONS)})
+    _check_least(least)
+    if entity_id is not None and access.get_entity(session, scope, entity_id).insiders_since is None:
+        raise ValidationFailure("Insider filings are not read for this company")
+    same = select(AlertRule.id).where(
+        AlertRule.tenant_id == scope.tenant_id,
+        AlertRule.user_id == scope.user_id,
+        AlertRule.condition == condition,
+        AlertRule.entity_id.is_not_distinct_from(entity_id),
+        AlertRule.threshold == least,
+        AlertRule.planned.is_(planned),
+    )
+    if session.scalar(same.limit(1)):
+        raise Conflict("You already have this alert")
+    rule = AlertRule(
+        tenant_id=scope.tenant_id,
+        user_id=scope.user_id,
+        entity_id=entity_id,
+        condition=condition,
+        threshold=least,
+        planned=planned,
+        note=note,
+    )
+    return _add_alert(session, scope, rule)
+
+
+def _check_least(least: Decimal) -> None:
+    if not 0 <= least < 10**15:
+        raise ValidationFailure("The least value cannot be negative or above 1,000 trillion")
+
+
+def _may_add_alert(session: Session, scope: Scope) -> None:
+    scope.require(ent.ALERTS)
+    scope.require_role(Role.ANALYST)
+    count = session.scalar(select(func.count()).select_from(AlertRule).where(AlertRule.tenant_id == scope.tenant_id))
+    scope.check_limit("alerts", count)
+
+
+def _add_alert(session: Session, scope: Scope, rule: AlertRule) -> UUID:
     session.add(rule)
     session.flush()
     record_audit(
@@ -500,6 +562,8 @@ def update_alert(
     if active is not None:
         rule.active = active
     if threshold is not None:
+        if rule.condition in INSIDER_CONDITIONS:
+            _check_least(threshold)
         rule.threshold = threshold
     if note is not None:
         rule.note = note
@@ -571,6 +635,91 @@ def evaluate_alerts(session: Session, series_values: dict[UUID, tuple[Decimal | 
         )
         fired += 1
     return fired
+
+
+def evaluate_insider_alerts(session: Session, news: Sequence[InsiderNews]) -> int:
+    """Check active rules about insiders against newly imported filings: one notification per rule and company.
+
+    A rule sees the filings imported after it was set. When two rules of one member find the same filings, only the
+    wider one is reported. Runs in a system session across tenants, as above. Each filing is handed over once, so
+    there is no cooldown.
+    """
+    if not news:
+        return 0
+    now, fired = utcnow(), 0
+    rules = session.scalars(
+        select(AlertRule)
+        .where(
+            AlertRule.active.is_(True),
+            AlertRule.condition.in_(INSIDER_CONDITIONS),
+            or_(AlertRule.entity_id.is_(None), AlertRule.entity_id.in_([item.entity_id for item in news])),
+        )
+        .order_by(AlertRule.threshold, AlertRule.planned.desc(), AlertRule.created_at)  # the widest first
+    ).all()
+    for item in news:
+        reported: dict[tuple[UUID, UUID, str], set[str]] = {}
+        trades = [t for t in insiders.trades(item.lines) if t["accession"] in item.arrived]
+        for rule in rules:
+            if rule.entity_id is None and item.demonstration:
+                continue  # fictional companies are watched only when chosen
+            if rule.entity_id not in (None, item.entity_id):
+                continue
+            unseen = [t for t in trades if item.arrived[t["accession"]] >= rule.created_at]
+            code = INSIDER_CONDITIONS[rule.condition]
+            hits = insiders.from_filings_of_at_least(unseen, code, rule.threshold, planned=rule.planned)
+            if not hits:
+                continue
+            rule.last_triggered_at = now
+            known = reported.setdefault((rule.tenant_id, rule.user_id, code), set())
+            found = {t["accession"] for t in hits}
+            if found <= known:
+                continue
+            known |= found
+            title, body = _insider_message(item.company, code, hits)
+            notify(
+                session,
+                tenant_id=rule.tenant_id,
+                user_id=rule.user_id,
+                kind="alert",
+                title=title,
+                body=f"{body} {rule.note}".strip(),
+                link=f"/app/insiders?company={item.entity_id}",
+                meta={"rule_id": str(rule.id), "entity_id": str(item.entity_id)},
+            )
+            fired += 1
+    return fired
+
+
+def _insider_message(company: str, code: str, trades: Sequence[dict[str, Any]]) -> tuple[str, str]:
+    """What happened in one line, and who traded, the largest trader first."""
+    side = "purchases" if code == insiders.PURCHASE else "sales"
+    people, total = insiders.by_person(trades), insiders.summary(trades)[side]
+    who = people[0]["name"] if len(people) == 1 else f"{len(people)} insiders"
+    did = "bought" if code == insiders.PURCHASE else "sold"
+    title = f"{company}: {who} {did} {_usd(total['value'])}"
+    if len(people) == 1:
+        names = [f"{people[0]['role']}, last trade {_day(people[0]['last_trade'])}"]
+    else:
+        names = [f"{p['name']} ({p['role']}), {_usd(p[side]['value'])}" for p in people[:3]]
+    if len(people) > 3:
+        names.append(f"and {len(people) - 3} more")
+    parts = ["; ".join(names) + ".", f"Filed {_day(max(t['filed_on'] for t in trades))}."]
+    if share := total["planned_share"]:
+        parts.append("Under a plan set up in advance." if share > 99.95 else f"{share:.0f}% under a plan.")
+    return title, " ".join(parts)
+
+
+def _usd(value: float | None) -> str:
+    if value is None:
+        return "shares, no price stated"
+    for size, letter in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if value >= size:
+            return f"{value / size:.{2 if letter == 'B' else 1}f}{letter} USD"
+    return f"{value:.0f} USD"
+
+
+def _day(day: date) -> str:
+    return f"{day.day} {day:%b %Y}"
 
 
 def notify(

@@ -2,7 +2,9 @@
 
 import { ArrowDown, ArrowUp, ExternalLink } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useMemo, useState } from "react";
+import { InsiderAlerts } from "@/components/insider-alerts";
 import { MonthlyTrades } from "@/components/insider-chart";
 import { ProvenanceLine } from "@/components/provenance";
 import { Badge, Button, cx, Empty, ErrorNote, Input, Panel, Segmented, Skeleton } from "@/components/ui";
@@ -213,26 +215,34 @@ function Trades({ trades, withCompany }: { trades: InsiderTrade[]; withCompany: 
   );
 }
 
-export default function InsidersPage() {
+function Insiders() {
+  const router = useRouter();
+  const linked = useSearchParams().get("company"); // a notification leads here with the company it is about
   const [day, setDay] = useState("");
   const [period, setPeriod] = useStored<Period>("insider-period", "180");
   const [demonstration, setDemonstration] = useStored<boolean>("insider-demo", false);
   const [picked, setPicked] = useStored<string | null>("insider-company", null);
-  const [scope, setScope] = useState<"all" | "company">("all");
+  const [chosenScope, setScope] = useState<"all" | "company" | null>(null);
+  const scope = chosenScope ?? (linked ? "company" : "all");
   const [kinds, setKinds] = useState<"market" | "every">("market");
   const query = { days: Number(period), ...(day ? { date: day } : {}) };
   const { data, error, reload } = useApi<InsiderOverview>("/intelligence/insiders", query);
   const today = new Date().toISOString().slice(0, 10);
 
   const rows = useMemo(() => {
-    const real = (data?.companies ?? []).filter((c) => !c.demonstration);
+    const real = (data?.companies ?? []).filter((c) => !c.demonstration || c.id === linked);
     return demonstration || !real.length ? (data?.companies ?? []) : real;
-  }, [data, demonstration]);
+  }, [data, demonstration, linked]);
   const hasDemo = data?.companies.some((c) => c.demonstration) && data.companies.some((c) => !c.demonstration);
   const largest = useMemo(
     () => [...rows].sort((a, b) => (b.sales.value ?? 0) + (b.purchases.value ?? 0) - (a.sales.value ?? 0) - (a.purchases.value ?? 0))[0],
     [rows]);
-  const chosen = rows.find((row) => row.id === picked) ?? largest ?? null;
+  const chosen = rows.find((row) => row.id === (linked ?? picked)) ?? largest ?? null;
+  const choose = (id: string) => {
+    setPicked(id);
+    setScope("company");
+    if (linked) router.replace("/app/insiders", { scroll: false });
+  };
   const detail = useApi<InsiderDetail>(chosen ? `/intelligence/companies/${chosen.id}/insiders` : null, query);
 
   const visible = new Set(rows.map((row) => row.id));
@@ -265,6 +275,7 @@ export default function InsidersPage() {
             Demonstration companies
           </label>
         )}
+        {data && <InsiderAlerts companies={rows} />}
         <span className="ml-auto text-[11px] text-faint">
           Trades by directors, officers and 10% owners in their own company.{" "}
           {day ? "Only what had been filed by that day." : "They are due within two business days."}
@@ -285,7 +296,7 @@ export default function InsidersPage() {
                          .map((s) => <ProvenanceLine key={s.dataset} provenance={s} asOf={day || null} />)}
                      </div>
                    }>
-              <Companies rows={rows} day={data.date} chosen={chosen?.id ?? null} onChoose={(id) => { setPicked(id); setScope("company"); }} />
+              <Companies rows={rows} day={data.date} chosen={chosen?.id ?? null} onChoose={choose} />
             </Panel>
             <Panel title={chosen ? `${label(chosen)} by month` : "By month"}
                    actions={chosen && (
@@ -339,4 +350,8 @@ export default function InsidersPage() {
       </p>
     </div>
   );
+}
+
+export default function InsidersPage() {
+  return <Suspense fallback={<Skeleton rows={12} />}><Insiders /></Suspense>;
 }

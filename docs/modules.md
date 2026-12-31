@@ -43,6 +43,17 @@ Insider transactions (`GET /intelligence/insiders?days=&date=`, one company at `
   block that related owners report separately counts once. A trade without a price leaves its total empty.
 - `covered_since` is the first day from which every filing was read. Owners' addresses are not stored.
 
+Alerts on insider trades (`POST /markets/alerts/insiders`; they share the list, the plan limit and the notifications
+of the other alerts, and Markets evaluates them after each import):
+- A rule watches purchases or sales, in one company or in every tracked one, from a least value in USD. The value is
+  that of the counted trades in one filing. Trades under a plan can be left out.
+- New filings about one company make one notification per rule; two rules of one member that find the same filings
+  make one. Each filing is checked once
+  (`insider_filings.alerts_checked_at`), in the transaction that stores the notifications.
+- A rule sees filings imported after it was set and filed in the last 14 days, so the first import of a company does
+  not report a year of trades. A rule about every company leaves out the demonstration ones.
+- A trade without a price has no value to compare, so it answers only to a rule of any amount.
+
 ### Portfolio (`modules/portfolio`)
 Virtual portfolios and transactions (manual or CSV), average-cost accounting, valuation in a base currency
 with ECB rates, time-weighted return, benchmark, exposures, concentration, limits, scenarios.
