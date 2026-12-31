@@ -88,9 +88,9 @@ def test_publication_times():
     # The reports held back by the shutdown of 2018-2019: Fridays and Tuesdays from 1 February.
     late = [at(d) for d in ("2018-12-24", "2018-12-31", "2019-01-08", "2019-02-26")]
     assert [d[:10] for d in late] == ["2019-02-01", "2019-02-05", "2019-02-08", "2019-03-05"]
-    # In October 2013 the CFTC announced one day, 25 October, and only the weeks of the other late reports.
+    # In October 2013 the CFTC announced one day, 25 October; its archive has the days of the other late reports.
     late = [at(d)[:10] for d in ("2013-10-01", "2013-10-08", "2013-10-15", "2013-10-22", "2013-10-29", "2013-11-05")]
-    assert late == ["2013-10-25", "2013-11-01", "2013-11-01", "2013-11-08", "2013-11-08", "2013-11-11"]
+    assert late == ["2013-10-25", "2013-10-28", "2013-10-30", "2013-11-01", "2013-11-06", "2013-11-11"]
 
 
 def test_import_stores_what_the_report_says(transport, account):
