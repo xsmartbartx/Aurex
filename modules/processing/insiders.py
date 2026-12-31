@@ -89,6 +89,26 @@ def counted(trade: dict[str, Any]) -> bool:
     return trade["code"] in (PURCHASE, SALE) and not trade["amendment"] and not trade["repeated"]
 
 
+def from_filings_of_at_least(
+    items: Sequence[dict[str, Any]], code: str, least: Decimal, *, planned: bool = True
+) -> list[dict[str, Any]]:
+    """Counted trades on one side of the market, from the filings where they add up to at least ``least``.
+
+    ``planned=False`` leaves out trades under a plan set up in advance. A filing with a trade without a price has no
+    total, so it passes only when any value will do.
+    """
+    filings: dict[str, list[dict[str, Any]]] = {}
+    for trade in items:
+        if counted(trade) and trade["code"] == code and (planned or not trade["planned"]):
+            filings.setdefault(trade["accession"], []).append(trade)
+    passed = []
+    for inside in filings.values():
+        total = _side(inside)["value"]
+        if least <= 0 or (total is not None and total >= least):
+            passed += inside
+    return passed
+
+
 def summary(items: Sequence[dict[str, Any]]) -> dict[str, Any]:
     market = [t for t in items if counted(t)]
     sides = {name: _side([t for t in market if t["code"] == code]) for name, code in _SIDES}

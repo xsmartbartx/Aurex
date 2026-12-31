@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMarketTrade, monthScale, niceStep, tradeNotes } from "../insiders";
+import { describeAlert, isMarketTrade, monthScale, niceStep, parseAmount, tradeNotes } from "../insiders";
 import type { InsiderTrade } from "../types";
 
 const month = (purchases: number | null, sales: number | null) => ({ month: "2026-03-01", loaded: true, purchases, sales });
@@ -27,5 +27,21 @@ describe("insider trades", () => {
   });
   it("tells trades from awards", () => {
     expect([trade, { ...trade, code: "A" }].map(isMarketTrade)).toEqual([true, false]);
+  });
+});
+
+describe("insider alerts", () => {
+  it("reads amounts the way people type them", () => {
+    expect(["", " ", "250000", "250,000", "1 000 000", "$2.5M", "500k", "0.29", "1b"].map(parseAmount))
+      .toEqual([0, 0, 250000, 250000, 1000000, 2500000, 500000, 0.29, 1e9]);
+  });
+  it("refuses what could mean two amounts, and what is not one", () => {
+    expect(["2,5M", "1,00", "-5", "abc", "1e6", "M", "9999999B"].map(parseAmount)).toEqual(Array(7).fill(null));
+  });
+  it("says what an alert watches", () => {
+    const alert = { company: null, condition: "insider_purchase", threshold: 0, planned: true } as const;
+    expect(describeAlert(alert)).toBe("Any company: purchases of any amount");
+    expect(describeAlert({ company: { id: "1", name: "Nvidia", ticker: "NVDA" }, condition: "insider_sale", threshold: 1e6, planned: false }))
+      .toBe("NVDA: sales of 1,000,000 USD or more, not under a plan");
   });
 });

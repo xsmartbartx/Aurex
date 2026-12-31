@@ -305,6 +305,10 @@ export type InsiderMonth = { month: string; loaded: boolean; purchases: number |
 export type InsiderPerson = {
   owner_key: string; name: string; role: string; last_trade: string; purchases: InsiderSide; sales: InsiderSide;
 };
+export type InsiderAlert = {
+  id: string; kind: "insider"; condition: "insider_purchase" | "insider_sale"; threshold: number; planned: boolean;
+  company: { id: string; name: string; ticker: string | null } | null; active: boolean; last_triggered_at: string | null;
+};
 export type InsiderDetail = {
   company: InsiderCompany; date: string; since: string; days: number; engine_version: string; summary: InsiderSummary;
   months: InsiderMonth[]; people: InsiderPerson[]; trades: InsiderTrade[]; trades_total: number; sources: Provenance[];

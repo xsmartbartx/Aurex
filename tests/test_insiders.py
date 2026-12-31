@@ -1,8 +1,8 @@
-"""Insider transactions: reading Form 4, what counts as a trade, past days, coverage and scheduling."""
+"""Insider transactions: reading Form 4, what counts as a trade, past days, coverage, scheduling and alerts."""
 
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -13,9 +13,12 @@ from core.db import system_session
 from core.types import utcnow
 from modules.datalab.ingestion import _move, run_dataset
 from modules.datalab.models import ConnectorRun, Dataset, Entity, InsiderFiling, InsiderTransaction
+from modules.datalab.news import take_insider_news
+from modules.markets.models import AlertRule
 from modules.processing import insiders as engine
 from pipelines import worker
 from pipelines.models import Job
+from tests.conftest import PASSWORD
 
 OVERVIEW = "/intelligence/insiders"
 CIK, FORMER = "0000770001", "0000770002"
@@ -459,3 +462,246 @@ def test_companies_are_read_when_due_and_not_again_right_after_a_failure(issuer,
 def test_the_job_reads_one_company(edgar, issuer):
     edgar.filings[CIK] = [("w-1", "4", ago(3), form4(SALE))]
     assert worker.HANDLERS["ingest.insiders"]({"cik": CIK})["stored"]["insider_filings"] == 1
+
+
+# --- Alerts ---------------------------------------------------------------------------------------
+
+ALERTS = "/markets/alerts"
+BUY = (ago(3), "P", "100", "<value>50</value>", "A")  # 5,000 USD
+BIG_SALE = (ago(2), "S", "2000", "<value>1000</value>", "D")  # 2,000,000 USD
+FREE = ""  # a form without the mark of a plan
+
+
+def _watch(account, condition="insider_sale", **rule):
+    return account.post(f"{ALERTS}/insiders", {"condition": condition, **rule})
+
+
+@pytest.fixture(autouse=True)
+def _no_rules_left():
+    """A rule about every company would also answer to the filings of the next test."""
+    yield
+    with system_session() as session:
+        session.execute(delete(AlertRule).where(AlertRule.series_id.is_(None)))
+
+
+def _read_filings():
+    """Import the filings of the test company the way the worker does, alerts included."""
+    result = worker.ingest_insiders({"cik": CIK})
+    assert result["status"] == "success"
+    return result["alerts_fired"]
+
+
+def _alerts(account):
+    items = account.get("/markets/notifications").json()["items"]
+    return [n for n in items if n["kind"] == "alert"]
+
+
+def test_filings_pass_a_rule_by_their_own_total():
+    items = engine.trades(
+        [
+            line(shares=Decimal(60)),
+            line(ordinal=1, security="Class B", shares=Decimal(60)),  # with the line above 1,200 USD in one filing
+            line(accession="a-2", owner_key="cik:2", planned=None, shares=Decimal(110)),
+            line(accession="a-3", owner_key="cik:3", price=None, planned=False),
+            line(accession="a-4", owner_key="cik:4", form="4/A", shares=Decimal(9000)),
+        ]
+    )
+
+    def passed(least, **options):
+        return sorted(t["accession"] for t in engine.from_filings_of_at_least(items, "S", Decimal(least), **options))
+
+    assert passed(0) == ["a-1", "a-1", "a-2", "a-3"]  # an amendment is not a new trade
+    assert passed(1200) == ["a-1", "a-1"]  # and a trade without a price has no value to compare
+    assert passed(0, planned=False) == ["a-2", "a-3"]  # an older form without the mark is not a plan
+    assert engine.from_filings_of_at_least(items, "P", Decimal(0)) == []
+
+
+def test_an_alert_is_sent_once_for_filings_that_arrive_after_it_was_set(edgar, issuer, make_account):
+    edgar.filings[CIK] = [("w-1", "4", ago(4), form4(SALE, head=FREE))]
+    _read_filings()
+    account = make_account(plan="pro")
+    assert _watch(account, company=str(issuer)).status_code == 201
+    assert _read_filings() == 0 and _alerts(account) == []  # already on the page when the alert was set
+
+    edgar.filings[CIK].insert(0, ("w-2", "4", ago(1), form4(BIG_SALE, AWARD)))
+    assert _read_filings() == 1
+    (alert,) = _alerts(account)
+    assert alert["title"] == "INSD: Doe Sam sold 2.0M USD"
+    assert "Chief Financial Officer, Director" in alert["body"] and "Under a plan set up in advance." in alert["body"]
+    assert alert["link"] == f"/app/insiders?company={issuer}"
+    rule = account.get(ALERTS).json()["items"][0]
+    assert rule["kind"] == "insider" and rule["company"]["ticker"] == "INSD" and rule["series"] is None
+    assert rule["last_triggered_at"] is not None
+    assert _read_filings() == 0 and len(_alerts(account)) == 1
+
+
+def test_an_alert_follows_its_side_value_and_plan(edgar, issuer, make_account):
+    edgar.filings[CIK] = []
+    _read_filings()
+    buys, large, own_choice, paused = (make_account(plan="pro") for _ in range(4))
+    for response in (
+        _watch(buys, "insider_purchase"),  # any company, any value
+        _watch(large, least="1000000", company=str(issuer)),
+        _watch(own_choice, planned=False),
+        _watch(paused),
+    ):
+        assert response.status_code == 201
+    rule = paused.get(ALERTS).json()["items"][0]
+    assert rule["company"] is None
+    paused.patch(f"{ALERTS}/{rule['id']}", {"active": False})
+
+    edgar.filings[CIK] = [
+        ("v-1", "4", ago(1), form4(BUY, head=FREE)),
+        ("v-2", "4", ago(1), form4(BIG_SALE, owner="0000000043")),
+        ("v-3", "4", ago(1), form4(SALE, owner="0000000044", head=FREE)),
+        ("v-4", "4", ago(1), form4(SALE, owner="0000000045", head=FREE)),
+        ("v-5", "4", ago(1), form4(BIG_SALE, issuer="0000999999", head=FREE)),  # shares it holds in another company
+    ]
+    assert _read_filings() == 3
+    assert [a["title"] for a in _alerts(buys)] == ["INSD: Doe Sam bought 5.0K USD"]
+    assert [a["title"] for a in _alerts(large)] == ["INSD: Doe Sam sold 2.0M USD"]
+    # Both sales are the same block in the forms of two owners, so it counts once.
+    assert [a["title"] for a in _alerts(own_choice)] == ["INSD: Doe Sam sold 20.0K USD"]
+    assert _alerts(paused) == []
+
+
+def test_several_insiders_make_one_notification(edgar, issuer, make_account):
+    account = make_account(plan="pro")
+    _watch(account, note="Check the calendar.")
+    edgar.filings[CIK] = [
+        (f"s-{n}", "4", ago(1), form4((ago(2), "S", str(100 * n), "<value>1000</value>", "D"), owner=f"000000005{n}"))
+        for n in range(1, 6)
+    ]
+    assert _read_filings() == 1
+    (alert,) = _alerts(account)
+    assert alert["title"] == "INSD: 5 insiders sold 1.5M USD"
+    assert "500.0K USD" in alert["body"] and "and 2 more" in alert["body"]
+    assert alert["body"].endswith("Check the calendar.")
+
+
+def test_two_rules_of_one_member_report_the_same_filings_once(edgar, issuer, make_account):
+    edgar.filings[CIK] = []
+    _read_filings()
+    account, other = make_account(plan="pro"), make_account(plan="pro")
+    _watch(account, least="1000000")
+    _watch(account, company=str(issuer), least="500000")
+    _watch(account, "insider_purchase")
+    _watch(other, least="1000000")
+    edgar.filings[CIK] = [
+        ("t-1", "4", ago(1), form4(BIG_SALE)),
+        ("t-2", "4", ago(1), form4((ago(2), "S", "600", "<value>1000</value>", "D"), owner="0000000046")),
+    ]
+    assert _read_filings() == 2
+    assert [a["title"] for a in _alerts(account)] == ["INSD: 2 insiders sold 2.6M USD"]
+    assert [a["title"] for a in _alerts(other)] == ["INSD: Doe Sam sold 2.0M USD"]
+    sent = {r["condition"]: bool(r["last_triggered_at"]) for r in account.get(ALERTS).json()["items"]}
+    assert sent == {"insider_sale": True, "insider_purchase": False}
+
+
+def test_the_first_import_of_a_company_is_not_a_year_of_news(edgar, issuer, make_account):
+    account = make_account(plan="pro")
+    _watch(account)
+    edgar.filings[CIK] = [
+        ("h-2", "4", ago(5), form4(BIG_SALE)),
+        ("h-1", "4", ago(60), form4((ago(61), "S", "9000", "<value>1000</value>", "D"))),
+    ]
+    assert _read_filings() == 1
+    assert _alerts(account)[0]["title"] == "INSD: Doe Sam sold 2.0M USD"
+
+
+def test_filings_wait_when_alerts_fail(edgar, issuer, make_account, monkeypatch):
+    account = make_account(plan="pro")
+    _watch(account)
+    edgar.filings[CIK] = [("r-1", "4", ago(1), form4(BIG_SALE))]
+
+    def broken(*_, **__):
+        raise RuntimeError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker.markets, "notify", broken)
+        patch.setattr("modules.markets.service.notify", broken)
+        with pytest.raises(RuntimeError):
+            _read_filings()
+    assert _alerts(account) == []
+    assert _read_filings() == 1 and len(_alerts(account)) == 1
+
+
+def test_fictional_companies_alert_only_when_chosen(make_account):
+    every, chosen = make_account(plan="pro"), make_account(plan="pro")
+    companies = every.get(OVERVIEW, params={"days": 365}).json()["companies"]
+    orca = next(c for c in companies if c["ticker"] == "ORCA.DEMO")
+    _watch(every), _watch(chosen, company=orca["id"])
+    with system_session() as session:
+        filing = InsiderFiling(
+            entity_id=UUID(orca["id"]),
+            dataset_id=session.scalar(select(Dataset.id).where(Dataset.code == "demo")),
+            accession="DEMO-ALERT",
+            form="4",
+            filed_on=ago(1),
+            filed_at=utcnow(),
+            owner_key="demo:alert",
+            owner_name="Test Riley",
+            is_director=True,
+        )
+        session.add(filing)
+        session.flush()
+        sale = dict(security="Common Stock", traded_on=ago(2), code="S", acquired=False)
+        session.add(InsiderTransaction(filing_id=filing.id, ordinal=0, shares=Decimal(10), price=Decimal(3), **sale))
+        filing_id = filing.id
+    try:
+        with system_session() as session:
+            assert worker.markets.evaluate_insider_alerts(session, take_insider_news(session)) == 1
+        assert _alerts(every) == [] and _alerts(chosen)[0]["title"] == "ORCA.DEMO: Test Riley sold 30 USD"
+    finally:
+        with system_session() as session:
+            session.execute(delete(InsiderFiling).where(InsiderFiling.id == filing_id))
+
+
+def test_an_alert_stays_with_a_company_joined_to_another(edgar, issuer, make_account):
+    edgar.filings[CIK] = []
+    _read_filings()
+    account = make_account(plan="pro")
+    with system_session() as session:
+        former = Entity(
+            key=f"cik:{FORMER}",
+            cik=FORMER,
+            name="Former",
+            dataset_id=session.get(Entity, issuer).dataset_id,
+            insiders_since=ago(30),
+        )
+        session.add(former)
+        session.flush()
+        former_id = former.id
+    assert _watch(account, company=str(former_id)).status_code == 201
+    with system_session() as session:
+        _move(session, former_id, issuer)
+    assert account.get(ALERTS).json()["items"][0]["company"]["id"] == str(issuer)
+
+
+def test_alerts_are_exported_and_deleted_with_the_account(make_account):
+    account = make_account(plan="pro")
+    rule_id = _watch(account, "insider_purchase").json()["id"]
+    exported = account.get("/org/export").json()["tables"]["alert_rules"]
+    assert [(r["id"], r["condition"]) for r in exported] == [(rule_id, "insider_purchase")]
+    assert account.post("/auth/me/delete", {"password": PASSWORD}).status_code == 200
+    with system_session() as session:
+        assert session.get(AlertRule, UUID(rule_id)) is None
+
+
+def test_who_may_set_an_alert_and_on_what(edgar, issuer, make_account):
+    account = make_account(plan="pro")
+    assert _watch(account, company=str(issuer)).status_code == 422  # its filings were not read yet
+    assert _watch(account, company=str(uuid4())).status_code == 404
+    assert _watch(account, "above").status_code == 422
+    assert _watch(account, least="-1").status_code == 422
+    assert _watch(account, least="250000").status_code == 201
+    assert _watch(account, least="250000").status_code == 409
+    assert _watch(account, least="250000", planned=False).status_code == 201
+    rule = account.get(ALERTS).json()["items"][0]
+    assert account.patch(f"{ALERTS}/{rule['id']}", {"threshold": -5}).status_code == 422
+    assert account.patch(f"{ALERTS}/{rule['id']}", {"threshold": 500000}).status_code == 200
+    # An insider condition needs its own form: a price rule cannot carry it.
+    wrong = {"instrument": "ORCA.DEMO", "condition": "insider_sale", "threshold": 1}
+    assert account.post(ALERTS, wrong).status_code == 422
+    assert make_account(plan="community").post(f"{ALERTS}/insiders", {"condition": "insider_sale"}).status_code == 403
+    assert make_account(plan="pro").patch(f"{ALERTS}/{rule['id']}", {"active": False}).status_code == 404

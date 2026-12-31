@@ -19,6 +19,7 @@ from core.types import utcnow
 from modules.datalab.catalog import PER_COMPANY
 from modules.datalab.ingestion import RunResult, run_dataset
 from modules.datalab.models import Dataset, Entity, Series
+from modules.datalab.news import take_insider_news
 from modules.graph import seed as graph_seed
 from modules.integration import sec
 from modules.intelligence import service as intelligence
@@ -47,7 +48,7 @@ def _after_run(result: RunResult) -> dict[str, Any]:
                     Series.id.in_(result.series_ids)
                 )
             ).all()
-            fired = markets.evaluate_alerts(session, {r.id: (r.latest_value, r.previous_value, r.name) for r in rows})
+            fired += markets.evaluate_alerts(session, {r.id: (r.latest_value, r.previous_value, r.name) for r in rows})
             intelligence.check_theses(session, series_ids=result.series_ids, notify=markets.notify)
         if result.dataset in GRAPH_SOURCES:
             with system_session() as session:
@@ -56,6 +57,9 @@ def _after_run(result: RunResult) -> dict[str, Any]:
             hook(result)
         if result.status == "success" and (child := DERIVED_FROM.get(result.dataset)):
             _after_run(run_dataset(child, trigger="derived", screen=_screen))
+    if result.status == "success":  # last, so a fault here cannot hold back the alerts and theses above
+        with system_session() as session:
+            fired += markets.evaluate_insider_alerts(session, take_insider_news(session))
     return {"status": result.status, "stored": result.stored, "error_code": result.error_code, "alerts_fired": fired}
 
 

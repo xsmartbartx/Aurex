@@ -5,7 +5,19 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, func
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    true,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -34,15 +46,28 @@ class WatchlistItem(IdMixin, CreatedMixin, TenantMixin, Base):
 
 
 class AlertRule(IdMixin, CreatedMixin, TenantMixin, Base):
+    """Watches the value of a series, or the trades of insiders (``insider_purchase``, ``insider_sale``).
+
+    A rule about insiders has no series: it watches one company, or every tracked one when ``entity_id`` is empty.
+    Its threshold is the least value in USD of the trades in one filing.
+    """
+
     __tablename__ = "alert_rules"
+    __table_args__ = (
+        CheckConstraint("(series_id IS NULL) = (condition IN ('insider_purchase', 'insider_sale'))", name="subject"),
+    )
 
     user_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), index=True)
-    series_id: Mapped[UUID] = mapped_column(ForeignKey("series.id", ondelete="CASCADE"), index=True)
+    series_id: Mapped[UUID | None] = mapped_column(ForeignKey("series.id", ondelete="CASCADE"), index=True)
+    entity_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("entities.id", ondelete="CASCADE"), index=True, info={"follows_company": True}
+    )
     instrument_id: Mapped[UUID | None] = mapped_column(ForeignKey("instruments.id", ondelete="CASCADE"))
     condition: Mapped[str] = mapped_column(
         String(20)
-    )  # above, below, crosses_above, crosses_below, change_pct_above, change_pct_below
+    )  # above, below, crosses_above, crosses_below, change_pct_above, change_pct_below, insider_purchase, insider_sale
     threshold: Mapped[Decimal] = mapped_column(Numeric(28, 10))
+    planned: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())  # trades under a plan count
     note: Mapped[str] = mapped_column(String(200), default="")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     cooldown_minutes: Mapped[int] = mapped_column(Integer, default=1440)

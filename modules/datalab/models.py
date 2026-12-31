@@ -23,6 +23,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
@@ -271,6 +272,7 @@ class InsiderFiling(IdMixin, Base):
     __table_args__ = (
         UniqueConstraint("entity_id", "accession"),
         Index("ix_insider_filings_entity_filed", "entity_id", "filed_on"),
+        Index("ix_insider_filings_unchecked", "entity_id", postgresql_where=text("alerts_checked_at IS NULL")),
     )
 
     entity_id: Mapped[UUID] = mapped_column(ForeignKey("entities.id", ondelete="CASCADE"))
@@ -292,6 +294,7 @@ class InsiderFiling(IdMixin, Base):
     planned: Mapped[bool | None] = mapped_column(Boolean)  # Rule 10b5-1 plan
     amends: Mapped[date | None] = mapped_column(Date)
     ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    alerts_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # empty: not looked at yet
 
 
 class InsiderTransaction(Base):

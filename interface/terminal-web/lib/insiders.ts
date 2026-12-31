@@ -1,4 +1,5 @@
-import type { InsiderMonth, InsiderTrade } from "./types";
+import { fmtNumber } from "./format";
+import type { InsiderAlert, InsiderMonth, InsiderTrade } from "./types";
 
 /** Colors of the two sides in charts; both pass the contrast and color-blindness checks on the panel color. */
 export const SIDE_COLORS = { purchases: "#3987e5", sales: "#c98500" } as const;
@@ -44,4 +45,22 @@ export function tradeNotes(trade: InsiderTrade): { label: string; title: string 
     notes.push({ label: "Repeated", title: "The same shares, reported by a related owner as well. Counted once" });
   }
   return notes;
+}
+
+/** An amount as people type it: "250,000", "250 000", "2.5M" or nothing at all, which is zero. Null when unreadable:
+ * "2,5M" is refused, because a comma could mean thousands or decimals there. */
+export function parseAmount(text: string): number | null {
+  const match = /^((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)([kmb]?)$/i.exec(text.replace(/\s|^\s*\$/g, "") || "0");
+  if (!match) return null;
+  const size = { "": 1, k: 1e3, m: 1e6, b: 1e9 }[match[2].toLowerCase() as "" | "k" | "m" | "b"];
+  const amount = Number(match[1].replaceAll(",", "")) * size;
+  return amount < 1e15 ? Math.round(amount * 100) / 100 : null;
+}
+
+/** One alert in words: "NVDA: sales of 1,000,000 USD or more, not under a plan". */
+export function describeAlert(alert: Pick<InsiderAlert, "company" | "condition" | "threshold" | "planned">): string {
+  const company = alert.company ? (alert.company.ticker ?? alert.company.name) : "Any company";
+  const side = alert.condition === "insider_purchase" ? "purchases" : "sales";
+  const amount = alert.threshold > 0 ? ` of ${fmtNumber(alert.threshold, 0)} USD or more` : " of any amount";
+  return `${company}: ${side}${amount}${alert.planned ? "" : ", not under a plan"}`;
 }

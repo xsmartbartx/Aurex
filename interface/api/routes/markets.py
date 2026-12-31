@@ -5,7 +5,7 @@ import io
 from datetime import date as date_type
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query
@@ -300,6 +300,14 @@ class AlertCreate(Strict):
     cooldown_minutes: int = Field(default=1440, ge=5, le=43200)
 
 
+class InsiderAlertCreate(Strict):
+    condition: Literal["insider_purchase", "insider_sale"]
+    company: UUID | None = None  # empty: every tracked company
+    least: Decimal = Field(default=Decimal(0), ge=0, max_digits=17, decimal_places=2)
+    planned: bool = True
+    note: str = Field(default="", max_length=200)
+
+
 class AlertUpdate(Strict):
     active: bool | None = None
     threshold: Decimal | None = None
@@ -325,6 +333,20 @@ def create_alert(body: AlertCreate, scope: ScopeDep, db: DbDep) -> dict:
         threshold=body.threshold,
         note=body.note,
         cooldown_minutes=body.cooldown_minutes,
+    )
+    return {"id": rule_id}
+
+
+@router.post("/alerts/insiders", status_code=201)
+def create_insider_alert(body: InsiderAlertCreate, scope: ScopeDep, db: DbDep) -> dict:
+    rule_id = service.create_insider_alert(
+        db,
+        scope,
+        condition=body.condition,
+        entity_id=body.company,
+        least=body.least,
+        planned=body.planned,
+        note=body.note,
     )
     return {"id": rule_id}
 
