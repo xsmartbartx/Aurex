@@ -13,6 +13,7 @@ License register) is the source of truth the system enforces.
 | `oecd-macro` | OECD | CPI inflation, unemployment rate and real GDP growth for the United States, the United Kingdom, Japan, Canada, Switzerland (no monthly unemployment rate), Sweden, Norway and South Korea, since 2000 | historical | public | all, with attribution |
 | `us-treasury-yields` | U.S. Department of the Treasury | Daily par yields, 1 month to 30 years (11 maturities), since 1990 | end of day | public | all, with attribution |
 | `curve-spreads` | AUREX calculation | 10Y-2Y and 10Y-3M U.S. Treasury spreads, 10Y-2Y euro area AAA spread, recomputed after each yield import | end of day | public | all, with attribution |
+| `cftc-positions` | U.S. CFTC | Commitments of Traders, futures only: long and short positions of large speculators and hedgers, and open interest, in 32 markets since 2001 | delayed | public | all, with attribution |
 | `ecb-press` | European Central Bank | Titles and links of press releases, speeches and interviews | delayed | public | titles and links only |
 | `sec-index` | U.S. SEC (EDGAR) | Companies with tickers | historical | public | all |
 | `sec-companies` | U.S. SEC (EDGAR) | Filings (10-K, 10-Q, 8-K, 20-F) and XBRL facts for tracked companies | delayed | public | all |
@@ -35,6 +36,10 @@ License register) is the source of truth the system enforces.
   between them one by one. Status `E`, `F`, `I` and `P` is stored as `estimated`, `U` and `V` as `suspect`.
 - **U.S. Treasury:** a work of the U.S. Government, in the public domain; the source is cited. Maturities
   appear only for the years they were issued (no 20-year in 1987-1993, no 30-year in 2002-2006).
+- **CFTC:** government information in the public domain; the CFTC asks to be acknowledged. Do not use its seal or
+  suggest that it endorses AUREX. Both sides of a report must equal the open interest; a report where they do not is
+  stored as `suspect`. The market codes are in `CFTC_CONTRACTS` in the catalog. Read the history of a code before
+  adding it: the size of the contract may have changed (terms and codes checked on 2026-12-31).
 - **AUREX calculations** (`curve-spreads`): differences of two stored yields on days both exist, labeled as
   AUREX calculations that cite the Treasury and the ECB. A spread is known once both of its yields are known.
 - **SEC:** at most 10 requests per second (the connector paces at 4); automated clients send a
@@ -57,6 +62,10 @@ is used: daily ECB series +36 hours, monthly +35 days, quarterly +50 days; Euros
 quarterly +100 days (later than its usual releases: HICP about 17 days after the month, unemployment about 30,
 GDP 45 to 65 days after the quarter); OECD prices +60 days, unemployment +90 days (the United Kingdom
 publishes about 75 days after the month) and GDP +100 days. ECB reference rates are known
-at 15:00 UTC on their day, U.S. Treasury yields at 23:00 UTC (published by 6 p.m. Eastern time). An estimate is never later than the moment AUREX stores the value, so a value
+at 15:00 UTC on their day, U.S. Treasury yields at 23:00 UTC (published by 6 p.m. Eastern time). CFTC
+reports carry the time the CFTC wrote them to its database, which is their publication, from September
+2022, delays included. Older ones are estimated at six days after their day (they came out after three, or
+six in a week with a holiday), and the reports held back by the shutdowns of 2013 and 2018-2019 at the
+dates the CFTC announced. An estimate is never later than the moment AUREX stores the value, so a value
 fetched on its own day counts as known from then. Revisions are stored as new versions with the time they
 were seen.

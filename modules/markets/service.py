@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from core import entitlements as ent
 from core.errors import AurexError, Conflict, NotFound, ValidationFailure
-from core.types import Role, Scope, utcnow
+from core.types import InstrumentType, Role, Scope, utcnow
 from modules.datalab import access
 from modules.datalab.news import InsiderNews
 from modules.logging import record_audit
@@ -102,7 +102,7 @@ def correlations(session: Session, scope: Scope, instrument_ids: Sequence[UUID],
     names: dict[UUID, str] = {}
     sources = []
     for instrument_id in dict.fromkeys(instrument_ids):
-        instrument = access.get_instrument(session, scope, instrument_id)
+        instrument = access.get_priced_instrument(session, scope, instrument_id)
         series = access.primary_series(session, scope, instrument_id)
         names[series.id] = instrument.symbol
         _, prov = access.series_meta(session, scope, series.id)
@@ -161,6 +161,8 @@ def screen(
     today = utcnow().date()
     rows = []
     for instrument in instruments:
+        if instrument.type == InstrumentType.POSITIONING:
+            continue  # a count of futures positions has no return
         series = access.primary_series(session, scope, instrument.id)
         points = access.load_values(session, scope, [series.id], start=today - timedelta(days=380))[series.id]
         if len(points) < 5:

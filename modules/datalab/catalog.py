@@ -12,7 +12,7 @@ from modules.datalab.models import Dataset, LicenseRecord
 
 # Config keys that list what a dataset loads. A new release replaces them in existing datasets, so a series
 # added to the catalog is loaded after the next deployment.
-CATALOG_OWNED = ("series", "areas", "indicators", "tenors", "spreads", "successors")
+CATALOG_OWNED = ("series", "areas", "indicators", "tenors", "spreads", "contracts", "successors")
 
 # Connectors that import one company at a time, and the job that does it.
 PER_COMPANY = {"sec_company": "ingest.company", "sec_insiders": "ingest.insiders"}
@@ -20,6 +20,63 @@ PER_COMPANY = {"sec_company": "ingest.company", "sec_insiders": "ingest.insiders
 # A company that reorganized under a new holding company files under a new number. Both are one company here, with
 # the history of the former registrant. Add a pair only after reading the Form 8-K12B.
 SUCCESSORS = {"0000034088": "0002115436"}  # Exxon Mobil Corp -> ExxonMobil Holdings Corp, 2026-07-01
+
+# Futures markets of the Commitments of Traders report. ``start`` leaves out years when the same market code had
+# another contract size (VIX) or almost no trading (Russell 2000, listed elsewhere from 2008 to 2017).
+CFTC_CONTRACTS: list[dict[str, Any]] = [
+    {"key": "EUR", "market": "099741", "name": "Euro", "group": "currencies", "size": "EUR 125,000"},
+    {"key": "JPY", "market": "097741", "name": "Japanese yen", "group": "currencies", "size": "JPY 12,500,000"},
+    {"key": "GBP", "market": "096742", "name": "British pound", "group": "currencies", "size": "GBP 62,500"},
+    {"key": "CHF", "market": "092741", "name": "Swiss franc", "group": "currencies", "size": "CHF 125,000"},
+    {"key": "CAD", "market": "090741", "name": "Canadian dollar", "group": "currencies", "size": "CAD 100,000"},
+    {"key": "AUD", "market": "232741", "name": "Australian dollar", "group": "currencies", "size": "AUD 100,000"},
+    {"key": "MXN", "market": "095741", "name": "Mexican peso", "group": "currencies", "size": "MXN 500,000"},
+    {
+        "key": "USDX",
+        "market": "098662",
+        "name": "U.S. dollar index",
+        "group": "currencies",
+        "size": "USD 1,000 x index",
+    },
+    {"key": "SP500", "market": "13874A", "name": "E-mini S&P 500", "group": "indices", "size": "USD 50 x index"},
+    {"key": "NASDAQ", "market": "209742", "name": "E-mini Nasdaq-100", "group": "indices", "size": "USD 20 x index"},
+    {
+        "key": "RUSSELL",
+        "market": "239742",
+        "name": "E-mini Russell 2000",
+        "group": "indices",
+        "size": "USD 50 x index",
+        "start": "2017-08-15",
+    },
+    {
+        "key": "VIX",
+        "market": "1170E1",
+        "name": "VIX",
+        "group": "indices",
+        "size": "USD 1,000 x index",
+        "start": "2009-06-02",
+    },
+    {"key": "SOFR", "market": "134741", "name": "3-month SOFR", "group": "rates", "size": "USD 2,500 x index"},
+    {"key": "UST2Y", "market": "042601", "name": "2-year Treasury note", "group": "rates", "size": "USD 200,000"},
+    {"key": "UST5Y", "market": "044601", "name": "5-year Treasury note", "group": "rates", "size": "USD 100,000"},
+    {"key": "UST10Y", "market": "043602", "name": "10-year Treasury note", "group": "rates", "size": "USD 100,000"},
+    {"key": "USTBOND", "market": "020601", "name": "Treasury bond", "group": "rates", "size": "USD 100,000"},
+    {"key": "USTULTRA", "market": "020604", "name": "Ultra Treasury bond", "group": "rates", "size": "USD 100,000"},
+    {"key": "WTI", "market": "067651", "name": "WTI crude oil", "group": "energy", "size": "1,000 barrels"},
+    {"key": "NATGAS", "market": "023651", "name": "Natural gas", "group": "energy", "size": "10,000 MMBtu"},
+    {"key": "GASOLINE", "market": "111659", "name": "RBOB gasoline", "group": "energy", "size": "42,000 gallons"},
+    {"key": "GOLD", "market": "088691", "name": "Gold", "group": "metals", "size": "100 troy oz"},
+    {"key": "SILVER", "market": "084691", "name": "Silver", "group": "metals", "size": "5,000 troy oz"},
+    {"key": "COPPER", "market": "085692", "name": "Copper", "group": "metals", "size": "25,000 lb"},
+    {"key": "PLATINUM", "market": "076651", "name": "Platinum", "group": "metals", "size": "50 troy oz"},
+    {"key": "CORN", "market": "002602", "name": "Corn", "group": "agriculture", "size": "5,000 bushels"},
+    {"key": "SOYBEANS", "market": "005602", "name": "Soybeans", "group": "agriculture", "size": "5,000 bushels"},
+    {"key": "WHEAT", "market": "001602", "name": "Wheat (SRW)", "group": "agriculture", "size": "5,000 bushels"},
+    {"key": "SUGAR", "market": "080732", "name": "Sugar No. 11", "group": "agriculture", "size": "112,000 lb"},
+    {"key": "COFFEE", "market": "083731", "name": "Coffee C", "group": "agriculture", "size": "37,500 lb"},
+    {"key": "CATTLE", "market": "057642", "name": "Live cattle", "group": "agriculture", "size": "40,000 lb"},
+    {"key": "BTC", "market": "133741", "name": "Bitcoin", "group": "crypto", "size": "5 bitcoin"},
+]
 
 _OPEN = {
     "allow_display": True,
@@ -83,6 +140,16 @@ LICENSES: list[dict[str, Any]] = [
         "terms_url": "https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics",
         "attribution": "Source: U.S. Department of the Treasury, daily Treasury par yield curve rates.",
         "notes": "A work of the U.S. Government, in the public domain (17 U.S.C. 105). Rates are shown unmodified.",
+        **_OPEN,
+    },
+    {
+        "code": "cftc",
+        "provider": "U.S. Commodity Futures Trading Commission",
+        "data_class": "public",
+        "terms_url": "https://www.cftc.gov/WebPolicy/index.htm",
+        "attribution": "Source: U.S. Commodity Futures Trading Commission, Commitments of Traders (futures only).",
+        "notes": "Government information in the public domain. The CFTC asks to be acknowledged; its seal is not used "
+        "and it does not endorse AUREX.",
         **_OPEN,
     },
     {
@@ -422,6 +489,19 @@ DATASETS: list[dict[str, Any]] = [
         },
         "description": "10-year minus 2-year and 10-year minus 3-month spreads of the U.S. Treasury and euro area "
         "curves, calculated by AUREX after each import of their yields. A negative spread is an inverted curve.",
+    },
+    {
+        "code": "cftc-positions",
+        "name": "Commitments of Traders",
+        "provider": "U.S. Commodity Futures Trading Commission",
+        "connector": "cftc_positions",
+        "license": "cftc",
+        "freshness_class": "delayed",
+        "interval_minutes": 240,
+        "stale_after_minutes": 2880,
+        "config": {"start": "2001-01-01", "overlap_days": 120, "contracts": CFTC_CONTRACTS},
+        "description": "Futures positions of large speculators and hedgers in 32 currency, index, interest rate, "
+        "energy, metal, agricultural and bitcoin markets since 2001. Published two days or more after the day.",
     },
     {
         "code": "eurostat-macro",

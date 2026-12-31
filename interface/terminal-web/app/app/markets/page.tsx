@@ -12,6 +12,7 @@ import type { InstrumentDetail, SearchHit } from "@/lib/types";
 const GROUPS = [
   { type: "fx", label: "Currencies" }, { type: "rate", label: "Rates and yields" },
   { type: "macro", label: "Macro" }, { type: "equity", label: "Equities" }, { type: "index", label: "Indices" },
+  { type: "positioning", label: "Positions" },
 ] as const;
 
 function Browse({ active, onSelect }: { active: string; onSelect: (symbol: string) => void }) {
@@ -41,7 +42,7 @@ function Browse({ active, onSelect }: { active: string; onSelect: (symbol: strin
                     <div className="num truncate font-medium text-fg">{instrument.symbol}</div>
                     <div className="truncate text-[11px] text-faint">{instrument.name}</div>
                   </td>
-                  <td className="num w-20 py-1.5 pr-2 text-right">{fmtPrice(quote?.last)}</td>
+                  <td className="num w-20 py-1.5 pr-2 text-right">{fmtPrice(quote?.last, quote?.unit)}</td>
                   <td className={cx("num w-20 py-1.5 pr-3 text-right whitespace-nowrap", tone(quoteMove(quote)))}>{fmtMove(quote)}</td>
                 </tr>
               ))}

@@ -46,6 +46,7 @@ class InstrumentType(StrEnum):
     CRYPTO = "crypto"
     MACRO = "macro"
     RATE = "rate"
+    POSITIONING = "positioning"
 
 
 class Role(StrEnum):

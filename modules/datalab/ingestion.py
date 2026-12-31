@@ -35,7 +35,7 @@ from modules.datalab.models import (
     Series,
 )
 from modules.datalab.quality import assess, split_passages
-from modules.integration import demo, ecb, eurostat, oecd, sec, treasury
+from modules.integration import cftc, demo, ecb, eurostat, oecd, sec, treasury
 from modules.logging import Severity, log
 
 Connector = Callable[[dict[str, Any], date | None], Batch]
@@ -48,6 +48,7 @@ CONNECTORS: dict[str, Connector] = {
     "oecd": oecd.fetch_indicators,
     "treasury_yields": treasury.fetch_yields,
     "curve_spreads": derived.fetch_curve_spreads,
+    "cftc_positions": cftc.fetch_positions,
     "sec_index": sec.fetch_index,
     "sec_company": sec.fetch_company,
     "sec_insiders": sec.fetch_insiders,

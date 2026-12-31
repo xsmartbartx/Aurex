@@ -97,6 +97,28 @@ _MACRO = [
     (r"\byen\b|\bjpy\b", "EURJPY"),
     (r"swiss franc|\bchf\b", "EURCHF"),
 ]
+# A question about positions, and the futures market it names.
+_POSITIONS = re.compile(r"\bposition(?:s|ed|ing)?\b|speculat|\bnet (?:long|short)\b|\bcftc\b|commitments? of traders")
+_FUTURES = [
+    (r"\beuro?s?\b", "EUR"),
+    (r"\byen\b|\bjpy\b", "JPY"),
+    (r"sterling|\bpounds?\b|\bgbp\b", "GBP"),
+    (r"swiss franc|\bchf\b", "CHF"),
+    (r"dollar index", "USDX"),
+    (r"s&p|\bsp ?500\b", "SP500"),
+    (r"nasdaq", "NASDAQ"),
+    (r"\bvix\b", "VIX"),
+    (r"10.?year|ten-year|treasur", "UST10Y"),
+    (r"\boil\b|crude|\bwti\b", "WTI"),
+    (r"natural gas", "NATGAS"),
+    (r"\bgold\b", "GOLD"),
+    (r"\bsilver\b", "SILVER"),
+    (r"\bcopper\b", "COPPER"),
+    (r"\bcorn\b", "CORN"),
+    (r"\bwheat\b", "WHEAT"),
+    (r"soybean", "SOYBEANS"),
+    (r"bitcoin|\bbtc\b", "BTC"),
+]
 _TOPICS = [
     ("growth", r"revenue|sales|growth|grow|top line", ["revenue", "revenue_growth"]),
     ("cash", r"cash|flow|fcf|capex|liquidity", ["operating_cash_flow", "free_cash_flow", "fcf_margin", "cash"]),
@@ -315,6 +337,8 @@ class OfflineEngine:
         candidates: list[str] = []
         if run.context.get("symbol"):
             candidates.append(str(run.context["symbol"]))
+        if _POSITIONS.search(run.question.lower()):
+            candidates += [f"COT.{key}" for pattern, key in _FUTURES if re.search(pattern, run.question.lower())]
         candidates += re.findall(r"\b[A-Z][A-Z0-9]{1,9}(?:\.[A-Z]{1,5})?\b", question)
         candidates += re.findall(r"\b[A-Z][a-z]{2,}(?:\s[A-Z][a-z]{2,}){0,2}\b", question)
         for pattern, symbol in _MACRO:

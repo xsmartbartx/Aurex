@@ -62,6 +62,7 @@ class Settings(BaseSettings):
             "www.ecb.europa.eu",
             "ec.europa.eu",
             "home.treasury.gov",
+            "publicreporting.cftc.gov",
             "sdmx.oecd.org",
             "data.sec.gov",
             "www.sec.gov",

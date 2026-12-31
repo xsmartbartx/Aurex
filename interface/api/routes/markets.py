@@ -17,7 +17,7 @@ from core.errors import ValidationFailure
 from interface.api.deps import DbDep, ScopeDep
 from modules.datalab import access
 from modules.logging import record_audit
-from modules.markets import service
+from modules.markets import positioning, service
 from modules.validation import Strict, clean_text
 
 router = APIRouter(prefix="/markets", tags=["markets"])
@@ -104,6 +104,16 @@ def macro_history(
     date: date_type | None = None,
 ) -> dict:
     return service.macro_history(db, scope, clean_text(indicator, max_len=40), area, years=years, on=date)
+
+
+@router.get("/positioning")
+def positioning_overview(scope: ScopeDep, db: DbDep, date: date_type | None = None) -> dict:
+    return positioning.overview(db, scope, on=date)
+
+
+@router.get("/positioning/{market}")
+def positioning_history(market: str, scope: ScopeDep, db: DbDep, years: int = 3, date: date_type | None = None) -> dict:
+    return positioning.history(db, scope, clean_text(market, max_len=20), years=years, on=date)
 
 
 @router.get("/series/{ref}/chart")
