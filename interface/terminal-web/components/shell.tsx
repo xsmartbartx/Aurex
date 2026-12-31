@@ -2,7 +2,7 @@
 
 import {
   Bell, BookOpenText, BriefcaseBusiness, Building2, CandlestickChart, Database, FlaskConical, Globe, LayoutDashboard,
-  LogOut, Network, Search, Settings, SlidersHorizontal, Spline, UserRoundCheck,
+  LogOut, Network, Scale, Search, Settings, SlidersHorizontal, Spline, UserRoundCheck,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -21,6 +21,7 @@ const NAV = [
   { href: "/app/screener", label: "Screener", icon: SlidersHorizontal, key: "s" },
   { href: "/app/curves", label: "Curves", icon: Spline, key: "c" },
   { href: "/app/macro", label: "Macro", icon: Globe, key: "e" },
+  { href: "/app/positioning", label: "Positioning", icon: Scale, key: "t" },
   { href: "/app/companies", label: "Companies", icon: Building2, key: "f" },
   { href: "/app/insiders", label: "Insiders", icon: UserRoundCheck, key: "n" },
   { href: "/app/intelligence", label: "Intelligence", icon: BookOpenText, key: "i" },
@@ -32,7 +33,7 @@ const NAV = [
 
 const SHORTCUTS: [string, string][] = [
   ["⌘K  or  /", "Search instruments and commands"],
-  ["g then w m s c e f n", "Go to Workspace, Markets, Screener, Curves, Macro, Companies, Insiders"],
+  ["g then w m s c e t f n", "Go to Workspace, Markets, Screener, Curves, Macro, Positioning, Companies, Insiders"],
   ["g then i p q g d", "Go to Intelligence, Portfolio, Quant, Graph, DataLab"],
   ["g then ,", "Settings"],
   ["↑ ↓  Enter", "Move and select in lists"],
@@ -322,7 +323,7 @@ function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void 
             <Badge>{TYPE_LABEL[instrument.type] ?? instrument.type}</Badge>
             {quote ? (
               <span className="num w-32 shrink-0 text-right whitespace-nowrap">
-                {fmtPrice(quote.last)} <span className={tone(quoteMove(quote))}>{fmtMove(quote)}</span>
+                {fmtPrice(quote.last, quote.unit)} <span className={tone(quoteMove(quote))}>{fmtMove(quote)}</span>
               </span>
             ) : (
               <span className="w-32 shrink-0 text-right text-[10.5px] text-faint">no price data</span>

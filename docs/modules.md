@@ -18,7 +18,26 @@ the repository root.
 
 ### Markets (`modules/markets`)
 Charts with interval, range and indicator overlays; watchlists with pinning and sharing; alert rules and
-notifications (above, below, a daily move, or crosses above or below once, for example when a curve inverts); screener; yield curves (`GET /markets/curves?date=`: each curve on a day as known at its end, 1 month and 1 year earlier, and the 10-year minus 2-year spread from the financial engine; the spreads are also stored series `UST10Y2Y`, `UST10Y3M` and `EUR10Y2Y`, recomputed after each yield import, so they chart and alert like any instrument); macro comparison (`GET /markets/macro?date=` and `/markets/macro/{indicator}?area=&years=`: inflation, unemployment and GDP growth of 16 economies from Eurostat and the OECD, with changes in percentage points; a past date shows the periods published by then, in the figures as first loaded, so earlier revisions are included); correlations; calendar; saved workspaces. Every chart carries provenance.
+notifications (above, below, a daily move, or crosses above or below once, for example when a curve inverts); screener; yield curves (`GET /markets/curves?date=`: each curve on a day as known at its end, 1 month and 1 year earlier, and the 10-year minus 2-year spread from the financial engine; the spreads are also stored series `UST10Y2Y`, `UST10Y3M` and `EUR10Y2Y`, recomputed after each yield import, so they chart and alert like any instrument); macro comparison (`GET /markets/macro?date=` and `/markets/macro/{indicator}?area=&years=`: inflation, unemployment and GDP growth of 16 economies from Eurostat and the OECD, with changes in percentage points; a past date shows the periods published by then, in the figures as first loaded, so earlier revisions are included); futures positioning (below); correlations; calendar; saved workspaces. Every chart carries provenance.
+
+#### Futures positioning (`modules/markets/positioning.py`)
+`GET /markets/positioning?date=` gives, for 32 futures markets, the last CFTC report published by a day: long and
+short contracts of large speculators (the CFTC's non-commercial traders), their net position, its share of open
+interest, its change over one and four weeks, and the net positions of hedgers (commercial traders) and small traders.
+`GET /markets/positioning/{market}?years=&date=` gives the history for the chart.
+
+- **Range:** `level` places the share of open interest between its lowest (0) and highest (100) value of the last three
+  years. It uses the lowest and highest report only, so it does not depend on how often reports come. A market with less
+  than a year of reports has no level.
+- **Suspect reports:** a report whose two sides do not add up to the open interest is marked `suspect`. Its reported
+  figures are shown; the net position of small traders, which follows from the balance of both sides, is left out.
+- **Corrections:** a correction is a new version, known from the day AUREX read it. `published` stays the time the
+  report first came out.
+- **Rhythm:** a report described a Tuesday and came out on Friday until December 2026. Since then there are two a week.
+  Days come from the reports, and the page shows both the day and the publication.
+- **Stored series:** the net position is an instrument (`COT.EUR`, `COT.GOLD`), so it charts, alerts and answers
+  questions like any other. It is a count, not a price: portfolios, backtests, simulations, correlations and the
+  screener refuse or skip it.
 
 ### Intelligence (`modules/intelligence`)
 Questions are stored as answer records and run by the worker. Six agents with allow-listed tools; the

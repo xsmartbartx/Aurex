@@ -29,7 +29,7 @@ def _family(scope: Scope, symbol: str, strategy: str) -> str:
 
 
 def _versions(session: Session, scope: Scope, symbol: str, start: date, end: date, known_by: datetime):
-    instrument = access.get_instrument(session, scope, symbol)
+    instrument = access.get_priced_instrument(session, scope, symbol)
     series = access.primary_series(session, scope, instrument.id)
     rows = access.series_versions(
         session, scope, series.id, start=start - timedelta(days=800), end=end, known_by=known_by

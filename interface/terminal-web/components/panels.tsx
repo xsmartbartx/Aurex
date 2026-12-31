@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { api, describeError } from "@/lib/api";
 import {
-  fmtAge, fmtCompact, fmtDate, fmtMove, fmtNumber, fmtPrice, fmtRatioPct, isLevel, quoteMove, tone,
+  fmtAge, fmtCompact, fmtDate, fmtMove, fmtNumber, fmtPrice, fmtRatioPct, hasReturn, quoteMove, tone,
 } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
@@ -30,11 +30,11 @@ function QuotePanel() {
         <>
           <Sparkline values={chart.data.points.map((p) => p.v)} width={260} height={44} />
           <div className="grid grid-cols-3 gap-3">
-            {isLevel(chart.data.series.unit) ? (
+            {!hasReturn(chart.data.series.unit) ? (
               <>
                 <LevelChange data={chart.data} />
-                <Stat label="High" value={fmtPrice(chart.data.summary.high)} />
-                <Stat label="Low" value={fmtPrice(chart.data.summary.low)} />
+                <Stat label="High" value={fmtPrice(chart.data.summary.high, chart.data.series.unit)} />
+                <Stat label="Low" value={fmtPrice(chart.data.summary.low, chart.data.series.unit)} />
               </>
             ) : (
               <>
@@ -129,7 +129,7 @@ function MoversPanel({ type }: { type: string }) {
           <tr key={instrument.id} onClick={() => setActive(instrument.symbol)} className="cursor-pointer border-b border-line hover:bg-raised">
             <td className="num py-1.5 pl-3 font-medium text-fg">{instrument.symbol}</td>
             <td className="max-w-0 truncate text-faint">{instrument.name}</td>
-            <td className="num w-20 text-right">{fmtPrice(quote?.last)}</td>
+            <td className="num w-20 text-right">{fmtPrice(quote?.last, quote?.unit)}</td>
             <td className={cx("num w-20 pr-3 text-right whitespace-nowrap", tone(quoteMove(quote)))}>{fmtMove(quote)}</td>
           </tr>
         ))}

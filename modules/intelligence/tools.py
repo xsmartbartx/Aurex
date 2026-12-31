@@ -305,11 +305,12 @@ class Toolbox:
                 "date": dates[-1].isoformat(),
             }
         ]
-        if series.kind in ("rate", "yield", "macro"):
-            # Rates and indicators are levels: their change is in percentage points, not a return.
+        if series.kind in ("rate", "yield", "macro", "position"):
+            # Rates, indicators and positions are levels: they change in points or contracts, they have no return.
             stats["change"] = values[-1] - values[0]
+            points_ = series.unit if series.kind == "position" else "percentage points"
             measures = [
-                ("change", f"Change over {code} (percentage points)", 1, "percentage points"),
+                ("change", f"Change over {code} ({points_})", 1, points_),
                 ("high", f"High over {code}", 1, series.unit),
                 ("low", f"Low over {code}", 1, series.unit),
             ]
@@ -478,7 +479,7 @@ class Toolbox:
         for symbol in list(symbols)[:8]:
             instrument, _ = self._resolve(symbol)
             series_list = access.instrument_series(self.session, self.scope, instrument.id)
-            if not series_list:
+            if not series_list or series_list[0].kind == "position":
                 run.ledger.gap(f"No price series for {instrument.symbol}; it is left out of the correlation.")
                 continue
             points = access.load_values(
@@ -763,7 +764,8 @@ class Toolbox:
             Tool(
                 "get_series",
                 "Latest value, return, volatility, drawdown and range for a priced instrument, currency pair, "
-                "interest rate or macro indicator.",
+                "interest rate or macro indicator. Symbols that start with COT. (COT.GOLD, COT.EUR) hold the net "
+                "futures position of large speculators in contracts, from the CFTC.",
                 {"symbol": company, "range": range_schema},
                 self.get_series,
             ),

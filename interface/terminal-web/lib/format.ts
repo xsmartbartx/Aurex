@@ -8,8 +8,9 @@ export function fmtNumber(value: number | null | undefined, digits = 2): string 
 }
 
 /** Price-like values: more decimals for small magnitudes (FX rates), fewer for large ones. */
-export function fmtPrice(value: number | null | undefined): string {
+export function fmtPrice(value: number | null | undefined, unit?: string): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return DASH;
+  if (isCount(unit)) return fmtNumber(value, 0);
   const abs = Math.abs(value);
   const digits = abs >= 1000 ? 2 : abs >= 10 ? 2 : abs >= 1 ? 4 : 5;
   return fmtNumber(value, digits);
@@ -39,13 +40,24 @@ export function isLevel(unit: string | null | undefined): boolean {
 
 type Move = { unit: string; change: number | null; change_pct: number | null };
 
-/** How far a quote moved: in points for a level, in percent for a price. */
+/** Futures positions are counted, and the count can cross zero: their change is a number of contracts. */
+export const isCount = (unit: string | null | undefined): boolean => unit === "contracts";
+
+/** Only a price has a return, a volatility and a drawdown. */
+export const hasReturn = (unit: string | null | undefined): boolean => !isLevel(unit) && !isCount(unit);
+
+/** Alert conditions that make sense for a unit. A position can be negative, so it has no change in percent. */
+export const alertConditions = <T extends string>(conditions: T[], unit: string | null | undefined): T[] =>
+  isCount(unit) ? conditions.filter((condition) => !condition.startsWith("change_pct")) : conditions;
+
+/** How far a quote moved: in points for a level, in contracts for a position, in percent for a price. */
 export function quoteMove(quote: Move | null | undefined): number | null {
   if (!quote) return null;
-  return isLevel(quote.unit) ? quote.change : quote.change_pct;
+  return hasReturn(quote.unit) ? quote.change_pct : quote.change;
 }
 
 export function fmtMove(quote: Move | null | undefined): string {
+  if (quote && isCount(quote.unit)) return fmtSigned(quote.change, 0);
   return quote && isLevel(quote.unit) ? fmtPoints(quote.change) : fmtPct(quoteMove(quote));
 }
 
@@ -120,7 +132,7 @@ export const FRESHNESS_LABEL: Record<string, string> = {
 
 export const TYPE_LABEL: Record<string, string> = {
   equity: "Equity", etf: "ETF", index: "Index", bond: "Bond", fx: "FX", commodity: "Commodity",
-  crypto: "Crypto", macro: "Macro", rate: "Rate",
+  crypto: "Crypto", macro: "Macro", rate: "Rate", positioning: "Positions",
 };
 
 export function titleCase(value: string): string {

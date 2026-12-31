@@ -4,7 +4,8 @@ import { Download, Pin, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { api, API, describeError } from "@/lib/api";
 import {
-  fmtDate, fmtMove, fmtNumber, fmtPct, fmtPoints, fmtPrice, fmtRatioPct, fmtSigned, isLevel, quoteMove, tone, TYPE_LABEL,
+  alertConditions, fmtDate, fmtMove, fmtNumber, fmtPct, fmtPoints, fmtPrice, fmtRatioPct, fmtSigned, hasReturn, isCount,
+  quoteMove, tone, TYPE_LABEL,
 } from "@/lib/format";
 import { useApi, useDebounced, useStored } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
@@ -40,9 +41,9 @@ export function InstrumentHeader({ detail }: { detail: InstrumentDetail }) {
       </div>
       {quote && (
         <div className="flex items-baseline gap-3">
-          <span className="num text-[22px] leading-none font-semibold">{fmtPrice(quote.last)}</span>
+          <span className="num text-[22px] leading-none font-semibold">{fmtPrice(quote.last, quote.unit)}</span>
           <span className={cx("num text-[13px]", tone(quote.change))}>
-            {isLevel(quote.unit) ? fmtMove(quote)
+            {!hasReturn(quote.unit) ? fmtMove(quote)
               : `${fmtSigned(quote.change, Math.abs(quote.last ?? 0) < 10 ? 4 : 2)} (${fmtPct(quote.change_pct)})`}
           </span>
           <span className="text-[11px] text-faint">
@@ -54,10 +55,15 @@ export function InstrumentHeader({ detail }: { detail: InstrumentDetail }) {
   );
 }
 
-/** Change of a level over the chart's range: basis points for rates and yields, percentage points for macro figures. */
+/** Change of a level over the chart's range: basis points for rates and yields, percentage points for macro figures,
+ * contracts for futures positions. */
 export function LevelChange({ data }: { data: ChartData }) {
   const { first, last } = data.summary;
   const delta = first === null || first === undefined || last === null || last === undefined ? null : last - first;
+  if (isCount(data.series.unit)) {
+    return <Stat label={`Change ${data.range}`} className={tone(delta)} value={fmtSigned(delta, 0)}
+                 title="Change in the position over the visible range, in contracts" />;
+  }
   const macro = data.series.kind === "macro";
   const bp = delta === null ? 0 : Number((delta * 100).toFixed(Math.abs(delta) < 0.01 ? 1 : 0)); // 0.4 bp is a move too
   return (
@@ -142,14 +148,14 @@ export function ChartView({ symbol, compact = false }: { symbol: string; compact
           </div>
           {data && (
             <div className="shrink-0 border-t border-line">
-              {!compact && isLevel(data.series.unit) && (
+              {!compact && !hasReturn(data.series.unit) && (
                 <div className="grid grid-cols-3 gap-x-4 gap-y-2 px-4 py-2.5 sm:grid-cols-6">
                   <LevelChange data={data} />
-                  <Stat label="High" value={fmtPrice(data.summary.high)} />
-                  <Stat label="Low" value={fmtPrice(data.summary.low)} />
+                  <Stat label="High" value={fmtPrice(data.summary.high, data.series.unit)} />
+                  <Stat label="Low" value={fmtPrice(data.summary.low, data.series.unit)} />
                 </div>
               )}
-              {!compact && !isLevel(data.series.unit) && (
+              {!compact && hasReturn(data.series.unit) && (
                 <div className="grid grid-cols-3 gap-x-4 gap-y-2 px-4 py-2.5 sm:grid-cols-6">
                   <Stat label={`Return ${data.range}`} value={fmtRatioPct(data.summary.total_return)}
                         className={tone(data.summary.total_return)} />
@@ -277,7 +283,7 @@ export function WatchlistView({ activeSymbol, onSelect }: { activeSymbol?: strin
                     <div className="truncate text-[11px] text-faint">{item.instrument.name}</div>
                   </td>
                   <td className="num w-20 py-1.5 pr-2 text-right">
-                    {item.quote ? fmtPrice(item.quote.last) : <span className="text-[10.5px] text-faint">no price</span>}
+                    {item.quote ? fmtPrice(item.quote.last, item.quote.unit) : <span className="text-[10.5px] text-faint">no price</span>}
                     {item.quote?.freshness_class === "demonstration" && (
                       <div className="text-[9.5px] tracking-wide text-demo uppercase">demo</div>
                     )}
@@ -334,7 +340,7 @@ const CONDITION_LABEL: Record<string, string> = {
 export function AlertsView({ detail }: { detail: InstrumentDetail }) {
   const { can, me } = useSession();
   const alerts = useApi<{ items: Alert[] }>(can("markets.alerts") ? "/markets/alerts" : null);
-  const [condition, setCondition] = useState("above");
+  const [picked, setPicked] = useState("above");
   const [threshold, setThreshold] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   if (!can("markets.alerts")) {
@@ -342,6 +348,8 @@ export function AlertsView({ detail }: { detail: InstrumentDetail }) {
   }
   if (!detail.series.length) return <Empty title="Alerts need a price series" />;
   const mine = (alerts.data?.items ?? []).filter((a) => a.instrument_id === detail.instrument.id);
+  const conditions = alertConditions(Object.keys(CONDITION_LABEL), detail.series[0].unit);
+  const condition = conditions.includes(picked) ? picked : conditions[0];
 
   async function create() {
     setMessage(null);
@@ -359,13 +367,13 @@ export function AlertsView({ detail }: { detail: InstrumentDetail }) {
       <div className="flex flex-wrap items-end gap-2">
         <label className="text-[11.5px] text-dim">
           Notify me when {detail.instrument.symbol}
-          <select value={condition} onChange={(event) => setCondition(event.target.value)}
+          <select value={condition} onChange={(event) => setPicked(event.target.value)}
                   className="mt-1 block h-8 rounded border border-line-strong bg-ink px-2 text-[12.5px] text-fg">
-            {Object.entries(CONDITION_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            {conditions.map((value) => <option key={value} value={value}>{CONDITION_LABEL[value]}</option>)}
           </select>
         </label>
         <Input value={threshold} onChange={(event) => setThreshold(event.target.value)} inputMode="decimal"
-               placeholder={detail.quote ? fmtPrice(detail.quote.last) : "Value"} aria-label="Threshold" className="w-28" />
+               placeholder={detail.quote ? fmtPrice(detail.quote.last, detail.quote.unit) : "Value"} aria-label="Threshold" className="w-28" />
         <Button variant="primary" disabled={!threshold || Number.isNaN(Number(threshold))} onClick={create}>
           Add alert
         </Button>
@@ -407,7 +415,7 @@ export function InstrumentFacts({ detail }: { detail: InstrumentDetail }) {
     ["License class", instrument.license_class.replaceAll("_", " ")],
   ];
   if (series[0]) rows.push(["Series", `${series[0].code} · ${series[0].unit} · frequency ${series[0].frequency}`]);
-  if (quote) rows.push(["Previous value", fmtPrice(quote.previous)]);
+  if (quote) rows.push(["Previous value", fmtPrice(quote.previous, quote.unit)]);
   if (entity) {
     rows.push(["Issuer", entity.name]);
     if (entity.industry) rows.push(["Industry", entity.industry]);

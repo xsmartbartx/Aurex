@@ -133,7 +133,7 @@ def create_portfolio(
 def _benchmark(session: Session, scope: Scope, symbol: str | None) -> UUID | None:
     if not symbol:
         return None
-    instrument = access.get_instrument(session, scope, symbol)
+    instrument = access.get_priced_instrument(session, scope, symbol)
     return access.primary_series(session, scope, instrument.id).id
 
 
@@ -230,7 +230,7 @@ def _normalize(session: Session, scope: Scope, item: dict[str, Any]) -> dict[str
     if kind in calc.TRADE_TYPES:
         if not symbol:
             raise ValidationFailure("A trade names an instrument")
-        instrument = access.get_instrument(session, scope, symbol)
+        instrument = access.get_priced_instrument(session, scope, symbol)
         instrument_id = instrument.id
         currency = currency or instrument.currency
         if quantity == 0:

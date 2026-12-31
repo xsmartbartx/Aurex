@@ -34,8 +34,8 @@ from modules.datalab.models import (
     Passage,
     Series,
 )
-from modules.datalab.quality import assess, split_passages
-from modules.integration import demo, ecb, eurostat, oecd, sec, treasury
+from modules.datalab.quality import JUMP_LIMIT, assess, split_passages
+from modules.integration import cftc, demo, ecb, eurostat, oecd, sec, treasury
 from modules.logging import Severity, log
 
 Connector = Callable[[dict[str, Any], date | None], Batch]
@@ -48,6 +48,7 @@ CONNECTORS: dict[str, Connector] = {
     "oecd": oecd.fetch_indicators,
     "treasury_yields": treasury.fetch_yields,
     "curve_spreads": derived.fetch_curve_spreads,
+    "cftc_positions": cftc.fetch_positions,
     "sec_index": sec.fetch_index,
     "sec_company": sec.fetch_company,
     "sec_insiders": sec.fetch_insiders,
@@ -341,7 +342,7 @@ def _store(session: Session, dataset: Dataset, run_id: UUID, batch: Batch, scree
         series_rows = {
             r.code: r
             for r in session.execute(
-                select(Series.code, Series.id, Series.latest_value).where(
+                select(Series.code, Series.id, Series.kind, Series.latest_value).where(
                     Series.code.in_(codes), Series.dataset_id == dataset.id
                 )
             )
@@ -494,6 +495,8 @@ FROM (
 
 # A first version is known from the estimated publication time, but never later than now: a value AUREX
 # stores is known to AUREX from that moment, so a same-day estimate must not hide it from "as of now" reads.
+# A changed status is a new version too, except where the status depends on the neighbouring values (JUMP_LIMIT):
+# there it can differ with the first day of the run, and says nothing new about the value.
 _INSERT_VERSIONS = """
 INSERT INTO observations (series_id, ref_time, version, value, open, high, low, volume, known_at, quality,
                           run_id, tenant_id)
@@ -502,11 +505,12 @@ SELECT i.series_id, i.ref_time, COALESCE(cur.version, 0) + 1, i.value, i.open, i
        %(run)s, %(tenant)s
 FROM _obs_in i
 LEFT JOIN LATERAL (
-    SELECT version, value, open, high, low, volume FROM observations o
+    SELECT version, value, open, high, low, volume, quality FROM observations o
     WHERE o.series_id = i.series_id AND o.ref_time = i.ref_time ORDER BY version DESC LIMIT 1
 ) cur ON true
 WHERE cur.version IS NULL OR cur.value IS DISTINCT FROM i.value OR cur.open IS DISTINCT FROM i.open
    OR cur.high IS DISTINCT FROM i.high OR cur.low IS DISTINCT FROM i.low OR cur.volume IS DISTINCT FROM i.volume
+   OR (i.own_status AND cur.quality IS DISTINCT FROM i.quality)
 """
 
 
@@ -517,12 +521,13 @@ def _store_observations(
     with raw.cursor() as cursor:
         cursor.execute(
             "CREATE TEMP TABLE IF NOT EXISTS _obs_in (series_id uuid, ref_time timestamptz, value numeric, "
-            "open numeric, high numeric, low numeric, volume numeric, known_at timestamptz, quality text) "
-            "ON COMMIT DROP"
+            "open numeric, high numeric, low numeric, volume numeric, known_at timestamptz, quality text, "
+            "own_status boolean) ON COMMIT DROP"
         )
         cursor.execute("TRUNCATE _obs_in")
         with cursor.copy(
-            "COPY _obs_in (series_id, ref_time, value, open, high, low, volume, known_at, quality) FROM STDIN"
+            "COPY _obs_in (series_id, ref_time, value, open, high, low, volume, known_at, quality, own_status) "
+            "FROM STDIN"
         ) as copy:
             for o in observations:
                 copy.write_row(
@@ -536,6 +541,7 @@ def _store_observations(
                         o.volume,
                         o.known_at,
                         o.quality.value,
+                        series_rows[o.series_code].kind not in JUMP_LIMIT,
                     )
                 )
         cursor.execute(_INSERT_VERSIONS, {"run": run_id, "tenant": tenant_id})

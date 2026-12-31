@@ -47,7 +47,7 @@ class InstrumentIn(_In):
 class SeriesIn(_In):
     code: str = Field(min_length=1, max_length=80)
     name: str = Field(min_length=1, max_length=240)
-    kind: Literal["price", "fx", "rate", "macro", "yield"]
+    kind: Literal["price", "fx", "rate", "macro", "yield", "position"]
     unit: str = Field(min_length=1, max_length=40)
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     frequency: Frequency

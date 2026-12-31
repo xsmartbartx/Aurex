@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from core import entitlements as ent
 from core.errors import AurexError, Conflict, NotFound, ValidationFailure
-from core.types import Role, Scope, utcnow
+from core.types import InstrumentType, Role, Scope, utcnow
 from modules.datalab import access
 from modules.datalab.news import InsiderNews
 from modules.logging import record_audit
@@ -102,7 +102,7 @@ def correlations(session: Session, scope: Scope, instrument_ids: Sequence[UUID],
     names: dict[UUID, str] = {}
     sources = []
     for instrument_id in dict.fromkeys(instrument_ids):
-        instrument = access.get_instrument(session, scope, instrument_id)
+        instrument = access.get_priced_instrument(session, scope, instrument_id)
         series = access.primary_series(session, scope, instrument_id)
         names[series.id] = instrument.symbol
         _, prov = access.series_meta(session, scope, series.id)
@@ -161,6 +161,8 @@ def screen(
     today = utcnow().date()
     rows = []
     for instrument in instruments:
+        if instrument.type == InstrumentType.POSITIONING:
+            continue  # a count of futures positions has no return
         series = access.primary_series(session, scope, instrument.id)
         points = access.load_values(session, scope, [series.id], start=today - timedelta(days=380))[series.id]
         if len(points) < 5:
@@ -463,6 +465,10 @@ def create_alert(
     if condition not in CONDITIONS:
         raise ValidationFailure("Unknown alert condition", details={"allowed": list(CONDITIONS)})
     instrument = access.get_instrument(session, scope, instrument_ref)
+    if instrument.type == InstrumentType.POSITIONING and condition.startswith("change_pct"):
+        raise ValidationFailure(
+            "A position can be negative, so it has no change in percent. Choose a number of contracts."
+        )
     series = access.primary_series(session, scope, instrument.id)
     rule = AlertRule(
         tenant_id=scope.tenant_id,
@@ -912,12 +918,17 @@ CURVE_COMPARISONS = (("Latest", 0), ("1 month earlier", 30), ("1 year earlier", 
 SPREAD_HISTORY_DAYS = 731
 
 
+EARLIEST_DAY = date(1950, 1, 1)  # before any data; the reads start up to 30 years earlier
+
+
 def _known_on(on: date | None) -> tuple[date, datetime | None]:
     """The requested day (today without one) and the cut-off for a read of what was known at its end."""
     today = utcnow().date()
     day = on or today
     if day > today:
         raise ValidationFailure("The date cannot be in the future")
+    if day < EARLIEST_DAY:
+        raise ValidationFailure(f"The earliest date is {EARLIEST_DAY.isoformat()}")
     return day, None if day == today else datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=UTC)
 
 
