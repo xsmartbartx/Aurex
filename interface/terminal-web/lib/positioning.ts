@@ -21,6 +21,9 @@ export type Holder = "speculators" | "hedgers" | "small";
 
 /** One line of the chart, in contracts or in percent of the open interest on that day. */
 export function positionLine(points: PositionPoint[], holder: Holder, unit: "contracts" | "share"): { t: string; v: number }[] {
-  if (unit === "contracts") return points.map((p) => ({ t: p.t, v: p[holder] }));
-  return points.filter((p) => p.open_interest > 0).map((p) => ({ t: p.t, v: (p[holder] / p.open_interest) * 100 }));
+  return points.flatMap((p) => {
+    const held = p[holder];
+    if (held === null || (unit === "share" && p.open_interest <= 0)) return [];
+    return [{ t: p.t, v: unit === "contracts" ? held : (held / p.open_interest) * 100 }];
+  });
 }

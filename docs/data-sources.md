@@ -66,6 +66,7 @@ at 15:00 UTC on their day, U.S. Treasury yields at 23:00 UTC (published by 6 p.m
 reports carry the time the CFTC wrote them to its database, which is their publication, from September
 2022, delays included. Older ones are estimated at six days after their day (they came out after three, or
 six in a week with a holiday), and the reports held back by the shutdowns of 2013 and 2018-2019 at the
-dates the CFTC announced. An estimate is never later than the moment AUREX stores the value, so a value
-fetched on its own day counts as known from then. Revisions are stored as new versions with the time they
-were seen.
+dates the CFTC announced (for four reports of October 2013 it announced only the week, so they count from
+its Friday). An estimate is never later than the moment AUREX stores the value, so a value fetched on its
+own day counts as known from then. Revisions, and changes of a value's status, are stored as new versions
+with the time they were seen.

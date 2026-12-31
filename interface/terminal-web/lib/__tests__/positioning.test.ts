@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fmtMove, fmtPrice, hasReturn, quoteMove } from "../format";
+import { alertConditions, fmtMove, fmtPrice, hasReturn, quoteMove } from "../format";
 import { positionLine, stretched } from "../positioning";
 import type { Market } from "../types";
 
@@ -20,10 +20,14 @@ describe("positioning", () => {
     ];
     expect(positionLine(points, "speculators", "contracts").map((p) => p.v)).toEqual([-50, 30]);
     expect(positionLine(points, "hedgers", "share")).toEqual([{ t: "2026-12-21", v: 20 }]);
+    const unknown = [{ ...points[0], small: null }, points[1]];
+    expect(positionLine(unknown, "small", "contracts")).toEqual([{ t: "2026-12-28", v: 0 }]);
   });
   it("shows a position as whole contracts, never as a price with a return", () => {
     const quote = { unit: "contracts", change: -3754, change_pct: -2.2 };
     expect([fmtPrice(166059, "contracts"), fmtMove(quote), quoteMove(quote)]).toEqual(["166,059", "−3,754", -3754]);
+    expect(alertConditions(["above", "change_pct_above", "change_pct_below"], "contracts")).toEqual(["above"]);
+    expect(alertConditions(["above", "change_pct_above"], "USD")).toEqual(["above", "change_pct_above"]);
     expect([hasReturn("contracts"), hasReturn("percent"), hasReturn("USD")]).toEqual([false, false, true]);
   });
 });

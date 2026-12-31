@@ -104,21 +104,58 @@ _FUTURES = [
     (r"\byen\b|\bjpy\b", "JPY"),
     (r"sterling|\bpounds?\b|\bgbp\b", "GBP"),
     (r"swiss franc|\bchf\b", "CHF"),
+    (r"canadian dollar|\bcad\b", "CAD"),
+    (r"australian dollar|\baud\b", "AUD"),
+    (r"mexican peso|\bmxn\b", "MXN"),
     (r"dollar index", "USDX"),
     (r"s&p|\bsp ?500\b", "SP500"),
     (r"nasdaq", "NASDAQ"),
+    (r"\brussell\b", "RUSSELL"),
     (r"\bvix\b", "VIX"),
-    (r"10.?year|ten-year|treasur", "UST10Y"),
+    (r"\bsofr\b", "SOFR"),
     (r"\boil\b|crude|\bwti\b", "WTI"),
     (r"natural gas", "NATGAS"),
+    (r"gasoline|\brbob\b", "GASOLINE"),
     (r"\bgold\b", "GOLD"),
     (r"\bsilver\b", "SILVER"),
     (r"\bcopper\b", "COPPER"),
+    (r"\bplatinum\b", "PLATINUM"),
     (r"\bcorn\b", "CORN"),
     (r"\bwheat\b", "WHEAT"),
     (r"soybean", "SOYBEANS"),
+    (r"\bsugar\b", "SUGAR"),
+    (r"\bcoffee\b", "COFFEE"),
+    (r"\bcattle\b", "CATTLE"),
     (r"bitcoin|\bbtc\b", "BTC"),
 ]
+# Treasury futures are named by maturity. "10-year" counts when it names a note or bond ("2- and 10-year Treasury
+# notes", "the Treasury 10-year"), not when it is a period ("over the last 10 years", "a 10-year high").
+_NUMBER, _YEAR = r"\b(?:\d+|two|five|ten|thirty)", r"[ -]?(?:year|yr|y)\b"
+_DEBT = r"(?:u\.?s\.? )?(?:treasur|t-|notes?\b|bonds?\b|futures\b)"
+_MATURITIES = re.compile(
+    rf"(?:{_NUMBER}(?:{_YEAR}|-)?(?:,? and |,? or |, |/| & ))*{_NUMBER}{_YEAR}(?= {_DEBT})"
+    rf"|(?<=treasury ){_NUMBER}{_YEAR}"
+)
+_BY_MATURITY = {
+    "2": "UST2Y", "two": "UST2Y", "5": "UST5Y", "five": "UST5Y",
+    "10": "UST10Y", "ten": "UST10Y", "30": "USTBOND", "thirty": "USTBOND",
+}  # fmt: skip
+
+
+def _treasury_futures(question: str) -> list[str]:
+    """The Treasury futures a question names. Without a maturity or a kind it means the 10-year note, the benchmark."""
+    # The "Ultra 10-year" note is another contract, which is not in the data.
+    question = re.sub(rf"\bultra (?:10|ten){_YEAR}(?: treasury)?(?: (?:t-)?notes?\b)?", " ", question)
+    rest, ultra = re.subn(r"\bultra (?:u\.?s\.? )?(?:treasury |t-)?bonds?\b", " ", question)
+    named = [n for phrase in _MATURITIES.findall(rest) for n in re.findall(_NUMBER, phrase)]
+    found = [_BY_MATURITY[n] for n in named if n in _BY_MATURITY]
+    if not named and re.search(r"\b(?:treasury |t-)bonds?\b", rest):
+        found.append("USTBOND")
+    if ultra:
+        found.append("USTULTRA")
+    return found or (["UST10Y"] if not named and "treasur" in rest else [])
+
+
 _TOPICS = [
     ("growth", r"revenue|sales|growth|grow|top line", ["revenue", "revenue_growth"]),
     ("cash", r"cash|flow|fcf|capex|liquidity", ["operating_cash_flow", "free_cash_flow", "fcf_margin", "cash"]),
@@ -337,8 +374,10 @@ class OfflineEngine:
         candidates: list[str] = []
         if run.context.get("symbol"):
             candidates.append(str(run.context["symbol"]))
-        if _POSITIONS.search(run.question.lower()):
-            candidates += [f"COT.{key}" for pattern, key in _FUTURES if re.search(pattern, run.question.lower())]
+        lowered = run.question.lower()
+        if _POSITIONS.search(lowered):
+            markets = [key for pattern, key in _FUTURES if re.search(pattern, lowered)] + _treasury_futures(lowered)
+            candidates += [f"COT.{key}" for key in markets]
         candidates += re.findall(r"\b[A-Z][A-Z0-9]{1,9}(?:\.[A-Z]{1,5})?\b", question)
         candidates += re.findall(r"\b[A-Z][a-z]{2,}(?:\s[A-Z][a-z]{2,}){0,2}\b", question)
         for pattern, symbol in _MACRO:

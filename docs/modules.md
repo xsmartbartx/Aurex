@@ -29,6 +29,10 @@ interest, its change over one and four weeks, and the net positions of hedgers (
 - **Range:** `level` places the share of open interest between its lowest (0) and highest (100) value of the last three
   years. It uses the lowest and highest report only, so it does not depend on how often reports come. A market with less
   than a year of reports has no level.
+- **Suspect reports:** a report whose two sides do not add up to the open interest is marked `suspect`. Its reported
+  figures are shown; the net position of small traders, which follows from the balance of both sides, is left out.
+- **Corrections:** a correction is a new version, known from the day AUREX read it. `published` stays the time the
+  report first came out.
 - **Rhythm:** a report described a Tuesday and came out on Friday until December 2026. Since then there are two a week.
   Days come from the reports, and the page shows both the day and the publication.
 - **Stored series:** the net position is an instrument (`COT.EUR`, `COT.GOLD`), so it charts, alerts and answers

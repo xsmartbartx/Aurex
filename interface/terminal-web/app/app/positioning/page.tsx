@@ -52,7 +52,7 @@ function Row({ market, chosen, onChoose }: { market: Market; chosen: boolean; on
       <td className="max-w-44 py-1 pl-3">
         <button type="button" onClick={onChoose} aria-pressed={chosen} title={`${market.name}, ${market.size} a contract`}
                 className={cx("block w-full truncate text-left", chosen ? "text-gold" : "text-fg")}>
-          {market.name}
+          {market.name}{market.suspect && <span className="text-warn"> (suspect)</span>}
         </button>
       </td>
       {market.available ? (
@@ -134,6 +134,12 @@ function Detail({ market, day }: { market: Market; day: string }) {
           <Stat label="Change 1W / 4W" value={`${fmtContracts(market.change_week)} / ${fmtContracts(market.change_month)}`} />
           <Stat label="Open interest" value={fmtNumber(market.open_interest, 0)} title={`Contracts of ${market.size}`} />
         </div>
+      )}
+      {market.suspect && (
+        <p className="px-3 pt-2 text-[11px] text-warn">
+          The two sides of this report do not add up to its open interest, so it is marked suspect. The position of small
+          traders is left out.
+        </p>
       )}
       <div className="px-3 pt-2">
         <CrossAlerts symbol={market.symbol}

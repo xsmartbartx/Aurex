@@ -46,6 +46,10 @@ export const isCount = (unit: string | null | undefined): boolean => unit === "c
 /** Only a price has a return, a volatility and a drawdown. */
 export const hasReturn = (unit: string | null | undefined): boolean => !isLevel(unit) && !isCount(unit);
 
+/** Alert conditions that make sense for a unit. A position can be negative, so it has no change in percent. */
+export const alertConditions = <T extends string>(conditions: T[], unit: string | null | undefined): T[] =>
+  isCount(unit) ? conditions.filter((condition) => !condition.startsWith("change_pct")) : conditions;
+
 /** How far a quote moved: in points for a level, in contracts for a position, in percent for a price. */
 export function quoteMove(quote: Move | null | undefined): number | null {
   if (!quote) return null;

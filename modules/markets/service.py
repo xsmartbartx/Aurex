@@ -465,6 +465,10 @@ def create_alert(
     if condition not in CONDITIONS:
         raise ValidationFailure("Unknown alert condition", details={"allowed": list(CONDITIONS)})
     instrument = access.get_instrument(session, scope, instrument_ref)
+    if instrument.type == InstrumentType.POSITIONING and condition.startswith("change_pct"):
+        raise ValidationFailure(
+            "A position can be negative, so it has no change in percent. Choose a number of contracts."
+        )
     series = access.primary_series(session, scope, instrument.id)
     rule = AlertRule(
         tenant_id=scope.tenant_id,
@@ -914,12 +918,17 @@ CURVE_COMPARISONS = (("Latest", 0), ("1 month earlier", 30), ("1 year earlier", 
 SPREAD_HISTORY_DAYS = 731
 
 
+EARLIEST_DAY = date(1950, 1, 1)  # before any data; the reads start up to 30 years earlier
+
+
 def _known_on(on: date | None) -> tuple[date, datetime | None]:
     """The requested day (today without one) and the cut-off for a read of what was known at its end."""
     today = utcnow().date()
     day = on or today
     if day > today:
         raise ValidationFailure("The date cannot be in the future")
+    if day < EARLIEST_DAY:
+        raise ValidationFailure(f"The earliest date is {EARLIEST_DAY.isoformat()}")
     return day, None if day == today else datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=UTC)
 
 

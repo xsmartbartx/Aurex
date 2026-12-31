@@ -15,6 +15,7 @@ from modules.datalab.catalog import CFTC_CONTRACTS
 from modules.datalab.ingestion import run_dataset
 from modules.datalab.models import Instrument, Observation, Series
 from modules.integration import cftc
+from modules.intelligence import offline
 from modules.processing import positioning as calc
 from pipelines.worker import ingest_dataset
 from tests.test_intelligence import ask
@@ -87,7 +88,9 @@ def test_publication_times():
     # The reports held back by the shutdown of 2018-2019: Fridays and Tuesdays from 1 February.
     late = [at(d) for d in ("2018-12-24", "2018-12-31", "2019-01-08", "2019-02-26")]
     assert [d[:10] for d in late] == ["2019-02-01", "2019-02-05", "2019-02-08", "2019-03-05"]
-    assert at("2013-10-01")[:10] == at("2013-10-29")[:10] == "2013-11-08"
+    # In October 2013 the CFTC announced one day, 25 October, and only the weeks of the other late reports.
+    late = [at(d)[:10] for d in ("2013-10-01", "2013-10-08", "2013-10-15", "2013-10-22", "2013-10-29", "2013-11-05")]
+    assert late == ["2013-10-25", "2013-11-01", "2013-11-01", "2013-11-08", "2013-11-08", "2013-11-11"]
 
 
 def test_import_stores_what_the_report_says(transport, account):
@@ -137,6 +140,35 @@ def test_later_runs_read_the_recent_reports_and_keep_corrections(transport, acco
         )
         now = access.series_data(session, account.scope(), "CFTC:EUR:NET")
     assert (before.points[-1].v, now.points[-1].v) == (5, 9)
+
+
+def test_a_report_that_becomes_suspect_or_sound_is_a_new_version(transport, account):
+    sound = row(EURO, "2026-12-21", 40, written="2026-12-23T20:30:07Z")
+    broken = sound | {cftc.SMALL_LONG: "71"}  # changes none of the stored figures, only their status
+
+    def read() -> tuple[bool, dict, dict, str]:
+        found = account.get("/markets/positioning").json()["markets"]
+        euro = next(m for m in found if m["key"] == "EUR")
+        point = account.get("/markets/positioning/EUR").json()["points"][-1]
+        return euro["suspect"], euro["nets"], point, euro["published"]
+
+    for report, suspect in ((sound, False), (broken, True), (broken, True), (sound, False)):
+        transport(serve([report]))
+        assert run_dataset("cftc-positions").status == "success"
+        marked, nets, point, published = read()
+        small = None if suspect else 20  # not worked out from two sides that disagree
+        assert marked is suspect and nets == {"speculators": 40, "hedgers": -60, "small": small}
+        assert point["small"] == small and point["speculators"] == 40
+        assert published.startswith("2026-12-23T20:30:07")  # not the time of the correction
+    with system_session() as session:
+        versions = session.execute(
+            select(Observation.version, Observation.quality, Observation.known_at)
+            .join(Series)
+            .where(Series.code == "CFTC:EUR:NET")
+            .order_by(Observation.version)
+        ).all()
+    assert [v.quality for v in versions] == ["validated", "suspect", "validated"]  # and none for the repeated import
+    assert versions[0].known_at < versions[1].known_at < versions[2].known_at
 
 
 def test_unexpected_responses_fail_the_run(transport):
@@ -217,7 +249,9 @@ def test_the_overview_and_the_history(transport, account):
     }  # fmt: skip
     assert account.get("/markets/positioning/NOPE").status_code == 404
     assert account.get("/markets/positioning/EUR", params={"years": 0}).status_code == 422
-    assert account.get("/markets/positioning", params={"date": "2999-01-01"}).status_code == 422
+    for path in ("positioning", "positioning/EUR", "curves", "macro"):
+        for day, status in (("2999-01-01", 422), ("0001-01-01", 422), ("1950-01-01", 200)):
+            assert account.get(f"/markets/{path}", params={"date": day}).status_code == status, (path, day)
 
 
 def test_the_last_report_stays_on_screen_through_a_shutdown(transport, account):
@@ -270,12 +304,33 @@ def test_a_count_of_positions_is_not_a_price(transport, make_account):
     assert screened and not [r for r in screened if r["instrument"]["symbol"].startswith("COT.")]
 
 
+def test_questions_name_the_right_futures():
+    def named(question: str) -> list[str]:
+        return offline._treasury_futures(question.lower())
+
+    assert named("Speculators in 2-year Treasury futures") == ["UST2Y"]
+    assert named("2-, 5- and 10-year Treasury notes") == ["UST2Y", "UST5Y", "UST10Y"]
+    assert named("the Treasury 10-year") == named("10-year Treasury bonds") == named("ten-year note") == ["UST10Y"]
+    assert named("30-year Treasury bond") == named("Treasury bond futures") == ["USTBOND"]
+    assert named("Treasury bonds and Ultra Treasury bonds") == ["USTBOND", "USTULTRA"]
+    assert named("How are speculators positioned in Treasuries?") == ["UST10Y"]  # the benchmark
+    # A period is not a maturity, and a contract that is not in the data is not replaced by another.
+    assert named("Show gold positioning over the last 10 years") == named("Gold at a 10-year high") == []
+    assert named("Treasury bond positioning over the last 5 years") == ["USTBOND"]
+    assert named("3-year Treasury note") == named("Ultra 10-year Treasury note") == []
+    # Every market can be asked for by name.
+    maturities = {"UST2Y", "UST5Y", "UST10Y", "USTBOND", "USTULTRA"}
+    assert {key for _, key in offline._FUTURES} | maturities == {c["key"] for c in CFTC_CONTRACTS}
+
+
 def test_alerts_and_questions_read_positions(transport, make_account):
     account = make_account(plan="pro")
     transport(serve([row(EURO, "2026-12-21", 40, written="2026-12-23T20:30:07Z")]))
     assert ingest_dataset({"code": "cftc-positions"})["status"] == "success"
     alert = {"instrument": "COT.EUR", "condition": "crosses_below", "threshold": 0, "note": "Turned short."}
     assert account.post("/markets/alerts", alert).status_code == 201
+    percent = account.post("/markets/alerts", alert | {"condition": "change_pct_below", "threshold": 10})
+    assert percent.status_code == 422 and "number of contracts" in percent.text
     turned = [
         row(EURO, "2026-12-21", 40, written="2026-12-23T20:30:07Z"),
         row(EURO, "2026-12-28", -25, written="2026-12-30T20:30:08Z"),

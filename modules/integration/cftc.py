@@ -61,9 +61,11 @@ def published(day: date, written: datetime | None) -> datetime:
     if date(2018, 12, 24) <= day <= date(2019, 2, 26):
         order = round((day - date(2018, 12, 25)).days / 7)
         return datetime.combine(date(2019, 2, 1) + timedelta(days=7 * (order // 2) + 4 * (order % 2)), RELEASE)
-    # After the shutdown of October 2013 the reports were current again by 8 November (CFTC release 6745-13).
+    # After the shutdown of October 2013 the CFTC announced the first report for 25 October, two more for the week after
+    # and the rest by 8 November (release 6745-13). It gave no days for those, so they count from the end of their week.
     if date(2013, 10, 1) <= day <= date(2013, 10, 29):
-        return datetime.combine(date(2013, 11, 8), RELEASE)
+        out = date(2013, 10, 25) if day == date(2013, 10, 1) else date(2013, 11, 1 if day <= date(2013, 10, 15) else 8)
+        return datetime.combine(out, RELEASE)
     return datetime.combine(day + timedelta(days=6), RELEASE)  # Friday, or Monday when the week has a holiday
 
 

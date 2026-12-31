@@ -4,7 +4,7 @@ import { Download, Pin, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { api, API, describeError } from "@/lib/api";
 import {
-  fmtDate, fmtMove, fmtNumber, fmtPct, fmtPoints, fmtPrice, fmtRatioPct, fmtSigned, hasReturn, isCount,
+  alertConditions, fmtDate, fmtMove, fmtNumber, fmtPct, fmtPoints, fmtPrice, fmtRatioPct, fmtSigned, hasReturn, isCount,
   quoteMove, tone, TYPE_LABEL,
 } from "@/lib/format";
 import { useApi, useDebounced, useStored } from "@/lib/hooks";
@@ -340,7 +340,7 @@ const CONDITION_LABEL: Record<string, string> = {
 export function AlertsView({ detail }: { detail: InstrumentDetail }) {
   const { can, me } = useSession();
   const alerts = useApi<{ items: Alert[] }>(can("markets.alerts") ? "/markets/alerts" : null);
-  const [condition, setCondition] = useState("above");
+  const [picked, setPicked] = useState("above");
   const [threshold, setThreshold] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   if (!can("markets.alerts")) {
@@ -348,6 +348,8 @@ export function AlertsView({ detail }: { detail: InstrumentDetail }) {
   }
   if (!detail.series.length) return <Empty title="Alerts need a price series" />;
   const mine = (alerts.data?.items ?? []).filter((a) => a.instrument_id === detail.instrument.id);
+  const conditions = alertConditions(Object.keys(CONDITION_LABEL), detail.series[0].unit);
+  const condition = conditions.includes(picked) ? picked : conditions[0];
 
   async function create() {
     setMessage(null);
@@ -365,9 +367,9 @@ export function AlertsView({ detail }: { detail: InstrumentDetail }) {
       <div className="flex flex-wrap items-end gap-2">
         <label className="text-[11.5px] text-dim">
           Notify me when {detail.instrument.symbol}
-          <select value={condition} onChange={(event) => setCondition(event.target.value)}
+          <select value={condition} onChange={(event) => setPicked(event.target.value)}
                   className="mt-1 block h-8 rounded border border-line-strong bg-ink px-2 text-[12.5px] text-fg">
-            {Object.entries(CONDITION_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            {conditions.map((value) => <option key={value} value={value}>{CONDITION_LABEL[value]}</option>)}
           </select>
         </label>
         <Input value={threshold} onChange={(event) => setThreshold(event.target.value)} inputMode="decimal"

@@ -94,6 +94,19 @@ def test_ecb_fx_contract_and_point_in_time_versions(transport, account):
     assert "European Central Bank" in now.provenance.attribution
 
 
+def test_a_status_that_depends_on_the_neighbours_is_not_a_new_version(transport, account):
+    # A rate that jumps by 30% is suspect next to the day before it. A later run that starts at the jump cannot see
+    # that, which is not news about the rate.
+    both = [("XTJ", "2024-03-01", "1.0000"), ("XTJ", "2024-03-04", "1.3000")]
+    for rows, stored in ((both, 2), (both[1:], 0)):
+        transport(serve(fx_csv(rows)))
+        assert run_dataset("ecb-fx").stored["observations"] == stored
+        with system_session() as session:
+            points = access.series_data(session, account.scope(), "ECB:EXR:XTJ").points
+        assert [p.q for p in points] == ["validated", "suspect"]
+    assert latest_versions("ECB:EXR:XTJ") == [("2024-03-01", 1, 1.0), ("2024-03-04", 1, 1.3)]
+
+
 @pytest.mark.parametrize(
     "body",
     [

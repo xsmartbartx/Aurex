@@ -8,14 +8,14 @@ without provenance.
 from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 from uuid import UUID
 
 from sqlalchemy import Text, and_, case, cast, func, literal, or_, select, text
 from sqlalchemy.orm import Session
 
 from core.errors import EntitlementDenied, LicenseDenied, NotFound, ValidationFailure
-from core.types import InstrumentType, Scope, utcnow
+from core.types import InstrumentType, QualityStatus, Scope, utcnow
 from modules.datalab.models import (
     CalendarEvent,
     ConnectorRun,
@@ -376,6 +376,13 @@ def load_values(
     return out
 
 
+class KnownValue(NamedTuple):
+    day: date
+    value: float
+    published: datetime  # when the first version became known; a later correction does not move it
+    suspect: bool
+
+
 def known_values(
     session: Session,
     scope: Scope,
@@ -385,16 +392,17 @@ def known_values(
     end: date,
     as_of: datetime | None = None,
     channel: Channel | None = None,
-) -> tuple[dict[str, list[tuple[date, datetime, float]]], list[Provenance]]:
-    """Values of many series in one read, each with its day and the time it became known, and the sources used.
-    A series that is not loaded, or not open to the caller, is left out."""
+) -> tuple[dict[str, list[KnownValue]], list[Provenance]]:
+    """Values of many series, and the sources used. The series of a dataset come from one statement, so they agree
+    with each other while an import runs. A series that is not loaded, or not open to the caller, is left out."""
     channel = channel or channel_for(scope)
     catalog = allowed(session, scope, channel)
     found = session.execute(
         select(Series.id, Series.code, Series.dataset_id).where(Series.code.in_(codes), Series.dataset_id.in_(catalog))
     ).all()
-    out: dict[str, list[tuple[date, datetime, float]]] = {}
+    out: dict[str, list[KnownValue]] = {}
     sources = []
+    first_known = func.min(Observation.known_at).over(partition_by=(Observation.series_id, Observation.ref_time))
     lo, until = _bounds(start, end)
     for dataset_id in dict.fromkeys(row.dataset_id for row in found):
         dataset, lic = catalog[dataset_id]
@@ -405,15 +413,16 @@ def known_values(
             else until
         )
         stmt = (
-            select(Observation.series_id, Observation.ref_time, Observation.known_at, Observation.value)
+            select(Observation.series_id, Observation.ref_time, Observation.value, first_known, Observation.quality)
             .where(Observation.series_id.in_(names), Observation.ref_time >= lo, Observation.ref_time <= hi)
             .distinct(Observation.series_id, Observation.ref_time)
             .order_by(Observation.series_id, Observation.ref_time, Observation.version.desc())
         )
         if as_of is not None:
             stmt = stmt.where(Observation.known_at <= as_of)
-        for series_id, ref_time, known_at, value in session.execute(stmt):
-            out.setdefault(names[series_id], []).append((ref_time.date(), known_at, float(value)))
+        for series_id, ref_time, value, published, quality in session.execute(stmt):
+            known = KnownValue(ref_time.date(), float(value), published, quality == QualityStatus.SUSPECT.value)
+            out.setdefault(names[series_id], []).append(known)
         count_usage(session, scope, dataset.id, channel)
         sources.append(provenance(dataset, lic))
     return out, sources

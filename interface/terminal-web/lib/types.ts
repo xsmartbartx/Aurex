@@ -249,14 +249,15 @@ export type Curve = {
 };
 export type Curves = { date: string; as_of: string | null; curves: Curve[] };
 
-export type PositionPoint = { t: string; speculators: number; hedgers: number; small: number; open_interest: number };
+// Small traders are empty in a report whose two sides do not add up
+export type PositionPoint = { t: string; speculators: number; hedgers: number; small: number | null; open_interest: number };
 export type Market = {
   key: string; name: string; group: string; size: string; symbol: string; available: boolean;
   // Empty when no report about the market was published by the chosen day
   date?: string; published?: string; net?: number; share?: number | null; long?: number; short?: number;
   open_interest?: number; change_week?: number | null; change_month?: number | null;
   range_low?: number | null; range_high?: number | null; level?: number | null; range_since?: string | null;
-  nets?: { speculators: number; hedgers: number; small: number };
+  suspect?: boolean; nets?: { speculators: number; hedgers: number; small: number | null };
 };
 export type Positioning = {
   date: string; as_of: string | null; engine_version: string; groups: { key: string; name: string }[];
