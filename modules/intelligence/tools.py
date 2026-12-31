@@ -15,6 +15,7 @@ from core.types import Scope, utcnow
 from modules.analysis.engine import AgentSpec, RunContext, Tool
 from modules.datalab import access
 from modules.datalab.schemas import EntityOut, InstrumentOut, Provenance
+from modules.intelligence import insider_evidence
 from modules.processing import ENGINE_VERSION
 from modules.processing import fundamentals as fnd
 from modules.processing import series as calc
@@ -54,13 +55,21 @@ AGENTS: dict[str, AgentSpec] = {
             "recent_documents",
             "compare_companies",
             "correlation",
+            "insider_trades",
         ),
     ),
     "earnings": AgentSpec(
         "earnings",
         "Earnings Agent",
         "Analyze reported results: growth, margins, cash generation and what changed between periods.",
-        ("find_companies", "get_fundamentals", "compare_companies", "search_documents", "recent_documents"),
+        (
+            "find_companies",
+            "get_fundamentals",
+            "compare_companies",
+            "search_documents",
+            "recent_documents",
+            "insider_trades",
+        ),
         "Point out differences between what a filing says and what the reported figures show.",
     ),
     "macro": AgentSpec(
@@ -110,7 +119,7 @@ class Toolbox:
 
     # --- helpers ----------------------------------------------------------------------------------
 
-    def _resolve(self, name: str) -> tuple[InstrumentOut, EntityOut | None]:
+    def resolve(self, name: str) -> tuple[InstrumentOut, EntityOut | None]:
         name = (name or "").strip()[:80]
         if not name:
             raise NotFound("Name a company or an instrument")
@@ -130,7 +139,7 @@ class Toolbox:
     def _allowed_codes(self) -> set[str]:
         return {d.code for d, _ in access.allowed(self.session, self.scope, self.channel).values()}
 
-    def _note_provenance(self, run: RunContext, what: str, prov: Provenance | None) -> dict[str, Any]:
+    def note_provenance(self, run: RunContext, what: str, prov: Provenance | None) -> dict[str, Any]:
         if prov is None:
             return {}
         if prov.license_class == "demonstration":
@@ -170,13 +179,13 @@ class Toolbox:
         }
 
     def get_fundamentals(self, run: RunContext, company: str, years: int = 3) -> dict[str, Any]:
-        instrument, entity = self._resolve(company)
+        instrument, entity = self.resolve(company)
         if entity is None:
             run.ledger.gap(f"{instrument.symbol} has no issuer with reported financial statements.")
             return {"company": instrument.name, "fiscal_years": [], "note": "No issuer financials for this instrument."}
         as_of = self.as_of.date() if self.as_of else None
         facts, prov = access.entity_facts(self.session, self.scope, entity.id, as_of=as_of, channel=self.channel)
-        source = self._note_provenance(run, f"Financial data for {entity.name}", prov)
+        source = self.note_provenance(run, f"Financial data for {entity.name}", prov)
         analysis = fnd.analyze([f.model_dump() for f in facts], max_years=max(1, min(int(years or 3), 6)))
         if not analysis["years"]:
             run.ledger.gap(
@@ -263,7 +272,7 @@ class Toolbox:
         }
 
     def get_series(self, run: RunContext, symbol: str, range: str = "1Y") -> dict[str, Any]:  # noqa: A002
-        instrument, _ = self._resolve(symbol)
+        instrument, _ = self.resolve(symbol)
         series_list = access.instrument_series(self.session, self.scope, instrument.id)
         if not series_list:
             run.ledger.gap(f"No licensed price series is available for {instrument.symbol}.")
@@ -276,7 +285,7 @@ class Toolbox:
             self.session, self.scope, [series.id], start=start, end=end, as_of=self.as_of, channel=self.channel
         )[series.id]
         _, prov = access.series_meta(self.session, self.scope, series.id, self.channel)
-        source = self._note_provenance(run, f"{instrument.symbol} ({series.name})", prov) | {
+        source = self.note_provenance(run, f"{instrument.symbol} ({series.name})", prov) | {
             "series_id": str(series.id),
             "series_code": series.code,
             "instrument": instrument.symbol,
@@ -355,13 +364,18 @@ class Toolbox:
             "evidence": evidence,
         }
 
+    def insider_trades(self, run: RunContext, company: str | None = None, range: str = "1Y") -> dict[str, Any]:  # noqa: A002
+        code = range.upper() if range and range.upper() in RANGE_DAYS else "1Y"
+        start = (self.as_of or utcnow()).date() - timedelta(days=RANGE_DAYS[code])
+        return insider_evidence.collect(self, run, company, code, start)
+
     def search_documents(
         self, run: RunContext, query: str, company: str | None = None, source: str = "all"
     ) -> dict[str, Any]:
         entity_ids = []
         if company:
             try:
-                _, entity = self._resolve(company)
+                _, entity = self.resolve(company)
                 entity_ids = [entity.id] if entity else []
             except AurexError:
                 entity_ids = []
@@ -421,7 +435,7 @@ class Toolbox:
     def recent_documents(self, run: RunContext, company: str | None = None) -> dict[str, Any]:
         entity_id = None
         if company:
-            _, entity = self._resolve(company)
+            _, entity = self.resolve(company)
             entity_id = entity.id if entity else None
         docs = access.list_documents(self.session, self.scope, entity_id=entity_id, limit=10, channel=self.channel)
         out = []
@@ -477,7 +491,7 @@ class Toolbox:
         start = end - timedelta(days=RANGE_DAYS[code])
         data: dict[str, list[tuple[date, float]]] = {}
         for symbol in list(symbols)[:8]:
-            instrument, _ = self._resolve(symbol)
+            instrument, _ = self.resolve(symbol)
             series_list = access.instrument_series(self.session, self.scope, instrument.id)
             if not series_list or series_list[0].kind == "position":
                 run.ledger.gap(f"No price series for {instrument.symbol}; it is left out of the correlation.")
@@ -581,7 +595,7 @@ class Toolbox:
                     value=value,
                     unit=series.unit,
                     numbers=[float(condition["value"])],
-                    source=self._note_provenance(run, condition["instrument"], prov)
+                    source=self.note_provenance(run, condition["instrument"], prov)
                     | {"ref_time": str(series.latest_ref_time)[:10], "series_code": series.code},
                 )
                 verdict = "holds" if holds else "no longer holds"
@@ -768,6 +782,14 @@ class Toolbox:
                 "futures position of large speculators in contracts, from the CFTC.",
                 {"symbol": company, "range": range_schema},
                 self.get_series,
+            ),
+            Tool(
+                "insider_trades",
+                "Purchases and sales that directors, officers and large owners report in the shares of their company "
+                "(SEC Form 4): totals in USD, the largest buyers and sellers and the latest trades of one company. "
+                "Without a company, the tracked companies with the largest purchases and sales.",
+                {"company": {**NULLABLE, "description": "Company, or null for every one"}, "range": range_schema},
+                self.insider_trades,
             ),
             Tool(
                 "search_documents",

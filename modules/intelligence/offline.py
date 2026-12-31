@@ -83,6 +83,12 @@ _STOP = {
     "DESCRIBE",
     "LIST",
     "FIND",
+    "INSIDER",
+    "INSIDERS",
+    "DIRECTORS",
+    "OFFICERS",
+    "EXECUTIVES",
+    "FORM",
 }
 _MACRO = [
     (r"deposit facility|policy rate|ecb rate|interest rates?|rate (?:cut|hike)|monetary policy", "ECBDFR"),
@@ -156,6 +162,11 @@ def _treasury_futures(question: str) -> list[str]:
     return found or (["UST10Y"] if not named and "treasur" in rest else [])
 
 
+# A question about the trades of insiders. In it "sales" are theirs, not the company's revenue.
+_INSIDERS = re.compile(
+    r"\binsiders?\b|\bform 4\b|"
+    r"\b(?:directors?|officers?|executives?|ceo|cfo)\s(?:\w+\s){0,3}(?:buy|buying|bought|sell|selling|sold)\b"
+)
 _TOPICS = [
     ("growth", r"revenue|sales|growth|grow|top line", ["revenue", "revenue_growth"]),
     ("cash", r"cash|flow|fcf|capex|liquidity", ["operating_cash_flow", "free_cash_flow", "fcf_margin", "cash"]),
@@ -243,6 +254,10 @@ def _fmt(value: float, unit: str) -> str:
     return f"{value:,.4f}".rstrip("0").rstrip(".") + (f" {unit}" if unit else "")
 
 
+# Sections that answer a question which names no company or instrument.
+_STANDALONE = ("Impact paths", "Portfolio", "Theses", "Insider trades in the tracked companies")
+
+
 class OfflineEngine:
     name = "offline"
     model_id = "aurex-offline-1"
@@ -276,20 +291,31 @@ class OfflineEngine:
                     sections.append((heading, statements))
 
         subjects, unmatched = self._subjects(run, call)
-        wanted = [items for _, pattern, items in _TOPICS if re.search(pattern, lowered)]
+        insider = "insider_trades" in available and _INSIDERS.search(lowered) is not None
+        topic = re.sub(r"\bsales\b|\binterest(?:ed)? in\b", " ", lowered) if insider else lowered
+        wanted = [items for _, pattern, items in _TOPICS if re.search(pattern, topic)]
+        # Insiders alone are asked about: the answer is their trades, without the figures of every company answer.
+        only_insiders = insider and not wanted
         metrics = list(dict.fromkeys(m for group in wanted for m in group)) or _DEFAULT
         span = next((code for pattern, code in _RANGE if re.search(pattern, lowered)), "1Y")
 
         compared: dict[str, dict[str, dict[str, Any]]] = {}
         for subject in subjects:
             statements: list[Statement] = []
-            if subject["has_issuer"]:
+            if insider and (subject["has_issuer"] or only_insiders):
+                statements += self._insiders(call("insider_trades", company=subject["symbol"], range=span))
+            if subject["has_issuer"] and not only_insiders:
                 result = call("get_fundamentals", company=subject["symbol"], years=2)
                 statements += self._fundamentals(result, metrics, compared)
-            if subject["has_price_data"]:
+            if subject["has_price_data"] and not (only_insiders and subject["has_issuer"]):
                 statements += self._series(call("get_series", symbol=subject["symbol"], range=span))
             if statements:
                 sections.append((subject["name"], statements))
+
+        if insider and not subjects and not unmatched:
+            ranking = self._insider_ranking(call("insider_trades", range=span))
+            if ranking:
+                sections.append(("Insider trades in the tracked companies", ranking))
 
         if len(compared) >= 2:
             sections.append(("Comparison, latest fiscal year", self._comparison(compared, metrics)))
@@ -320,7 +346,7 @@ class OfflineEngine:
             or question
         )
         # A question about a named company that is not in the data is not answered from other companies' filings.
-        if unmatched and not subjects and not own:
+        if (unmatched and not subjects and not own) or (only_insiders and not own):
             targets = []
         for target in targets[:3]:
             result = call("search_documents", query=terms, company=target, source="organization" if own else "all")
@@ -341,7 +367,7 @@ class OfflineEngine:
         if unmatched:
             names = ", ".join(f"'{name}'" for name in unmatched[:4])
             gaps.append(f"{names} could not be matched to any company, instrument or indicator in the loaded data.")
-        if not subjects and not any(heading in ("Impact paths", "Portfolio", "Theses") for heading, _ in sections):
+        if not subjects and not any(heading in _STANDALONE for heading, _ in sections):
             gaps.append(
                 "No company, instrument or indicator in the question could be matched to loaded data"
                 + ("; the answer draws on document search only." if sections else ".")
@@ -393,6 +419,10 @@ class OfflineEngine:
                 symbol, name = match["symbol"], match["name"].lower()
                 exact = symbol == candidate.upper() or symbol.startswith(candidate.upper() + ".")
                 named = re.search(rf"\b{re.escape(candidate.lower())}\b", name) is not None and len(candidate) > 3
+                # "Exxon" is the first part of "ExxonMobil".
+                named = named or (
+                    len(candidate) > 3 and re.search(rf"\b{re.escape(candidate)}(?=[A-Z])", match["name"]) is not None
+                )
                 if exact or named:
                     found.setdefault(symbol, match)
                     hit = True
@@ -448,6 +478,58 @@ class OfflineEngine:
             if measure == "latest value":
                 continue
             out.append((f"{measure}: {_fmt(item['value'], item['unit'])}.", [item["id"]], False))
+        return out
+
+    @staticmethod
+    def _insider_side(side: str, row: dict[str, Any], span: str) -> str:
+        if not row["trades"]:
+            return f"Insiders reported no {side} over {span}."
+        by = f"{row['trades']} {'trade' if row['trades'] == 1 else 'trades'}"
+        by += f" by {row['people']} {'insider' if row['people'] == 1 else 'insiders'}"
+        if row["value"] is None:
+            return f"Insiders reported {side} in {by} over {span}; a trade without a price leaves the total open."
+        plans = ""
+        if side == "sales" and row["planned_share"]:
+            plans = f", {row['planned_share']:.0f}% of it under plans set up in advance"
+        return f"Insiders reported {side} of {_money(row['value'], row['unit'])} over {span}, in {by}{plans}."
+
+    @classmethod
+    def _insiders(cls, result: dict[str, Any]) -> list[Statement]:
+        out: list[Statement] = []
+        for company in result.get("companies", []):
+            for side in ("purchases", "sales"):
+                out.append((cls._insider_side(side, company[side], result["range"]), [company[side]["id"]], False))
+            for side, who in (("purchases", "Largest buyer"), ("sales", "Largest seller")):
+                top = next((p for p in company["people"] if p["side"] == side), None)
+                if top and company[side]["people"] > 1:
+                    worth = _money(top["value"], top["unit"])
+                    out.append((f"{who}: {top['name']} ({top['role']}), {worth}.", [top["id"]], False))
+            for trade in company["latest"][:3]:
+                did = "bought" if trade["kind"] == "purchase" else "sold"
+                price = f" at {trade['unit']} {trade['price']:,.2f}" if trade["price"] is not None else ""
+                plan = ", under a plan set up in advance" if trade["planned"] else ""
+                text = (
+                    f"On {trade['traded']} {trade['name']} ({trade['role']}) {did} {trade['shares']:,.0f} shares{price}"
+                    f"{plan}. Filed on {trade['filed']}."
+                )
+                out.append((text, [trade["id"]], False))
+        return out
+
+    @staticmethod
+    def _insider_ranking(result: dict[str, Any]) -> list[Statement]:
+        """How many companies have purchases and which are the largest, then the same for sales."""
+        out: list[Statement] = []
+        for side, reporting in (result.get("companies_reporting") or {}).items():
+            count = f"{reporting['companies'] or 'None'} of the {result['companies_read']} tracked companies"
+            verb = "has" if reporting["companies"] == 1 else "have"
+            out.append((f"{count} {verb} insider {side} over {result['range']}.", [reporting["id"]], False))
+            rows = [c for c in result.get("companies", []) if c[side]["value"]]
+            for company in sorted(rows, key=lambda c: -c[side]["value"])[:3]:
+                row = company[side]
+                by = f"{row['people']} {'person' if row['people'] == 1 else 'people'}"
+                worth = _money(row["value"], row["unit"])
+                text = f"{company['company']}: insider {side} of {worth} over {result['range']}, by {by}."
+                out.append((text, [row["id"]], False))
         return out
 
     @staticmethod

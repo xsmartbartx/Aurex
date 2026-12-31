@@ -579,10 +579,18 @@ def insider_line(values: Sequence[Any]) -> dict[str, Any]:
 
 
 def insider_lines(
-    session: Session, scope: Scope, entity_ids: Sequence[UUID], *, start: date, as_of: date
+    session: Session,
+    scope: Scope,
+    entity_ids: Sequence[UUID],
+    *,
+    start: date,
+    as_of: date,
+    imported_by: datetime | None = None,
+    channel: Channel | None = None,
 ) -> tuple[dict[UUID, list[dict[str, Any]]], list[Provenance]]:
-    """Lines of insider filings about each company, traded from ``start`` and filed by ``as_of``, with their sources."""
-    channel = channel_for(scope)
+    """Lines of insider filings about each company, traded from ``start`` and filed by ``as_of``, with their sources.
+    ``imported_by`` leaves out filings that AUREX read later, to repeat an earlier read."""
+    channel = channel or channel_for(scope)
     catalog = allowed(session, scope, channel)
     stmt = (
         select(InsiderFiling.entity_id, InsiderFiling.dataset_id, *insider_columns())
@@ -595,6 +603,8 @@ def insider_lines(
             InsiderTransaction.traded_on.between(start, as_of),
         )
     )
+    if imported_by is not None:
+        stmt = stmt.where(InsiderFiling.ingested_at <= imported_by)
     grouped: dict[UUID, list[dict[str, Any]]] = {}
     sources: dict[UUID, Provenance] = {}
     for entity_id, dataset_id, *values in session.execute(stmt):
