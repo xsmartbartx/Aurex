@@ -323,6 +323,21 @@ def test_questions_name_the_right_futures():
     assert {key for _, key in offline._FUTURES} | maturities == {c["key"] for c in CFTC_CONTRACTS}
 
 
+@pytest.mark.parametrize(
+    "question,markets,missing",
+    [
+        ("positions in oil", ["WTI"], []),
+        ("positions in crude oil and soybeans", ["WTI", "SOYBEANS"], []),
+        ("positions in heating oil", [], ["heating oil"]),
+        ("positions in brent crude and gold", ["GOLD"], ["brent crude"]),
+        ("positions in soybean oil, soybean meal and soybeans", ["SOYBEANS"], ["soybean oil", "soybean meal"]),
+        ("positions in feeder cattle", [], ["feeder cattle"]),
+    ],
+)
+def test_a_market_without_data_is_not_replaced_by_one_with_a_similar_name(question, markets, missing):
+    assert offline._named_futures(question) == (markets, missing)
+
+
 def test_alerts_and_questions_read_positions(transport, make_account):
     account = make_account(plan="pro")
     transport(serve([row(EURO, "2026-12-21", 40, written="2026-12-23T20:30:07Z")]))
@@ -344,3 +359,7 @@ def test_alerts_and_questions_read_positions(transport, make_account):
     claims = " ".join(c["text"] for section in record["answer"]["sections"] for c in section["claims"])
     assert "COT.EUR" in claims and "-25 contracts" in claims and "Change over 1Y (contracts): -65 contracts" in claims
     assert "percentage points" not in claims
+    # "Speculative" is in the name of every position, and names none of them.
+    record = ask(account, "Speculative positions in Brent crude", agent="macro")
+    assert not any("COT." in c["text"] for section in record["answer"]["sections"] for c in section["claims"])
+    assert any("'brent crude' could not be matched" in gap for gap in record["answer"]["gaps"])

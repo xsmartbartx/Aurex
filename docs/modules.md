@@ -61,6 +61,9 @@ Insider transactions (`GET /intelligence/insiders?days=&date=`, one company at `
 - A line of an amended form (4/A) is listed but not added, because the form does not say which line it corrects. A
   block that related owners report separately counts once. A trade without a price leaves its total empty.
 - `covered_since` is the first day from which every filing was read. Owners' addresses are not stored.
+- The Research and Earnings agents read the same trades (tool `insider_trades`): totals, the largest buyers and
+  sellers and the latest trades of one company, or the tracked companies with the most. A company whose filings are
+  not read, or whose data is not cleared for the engine in use, is reported as a gap, never as one without trades.
 
 Alerts on insider trades (`POST /markets/alerts/insiders`; they share the list, the plan limit and the notifications
 of the other alerts, and Markets evaluates them after each import):
