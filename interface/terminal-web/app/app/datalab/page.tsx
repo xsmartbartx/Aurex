@@ -134,7 +134,8 @@ function Datasets() {
                   <td className="text-dim">{dataset.enabled ? every(dataset.interval_minutes) : "paused"}</td>
                   <td className="num pr-4 text-right text-dim">
                     {[["series", dataset.counts.series], ["instruments", dataset.counts.instruments],
-                      ["documents", dataset.counts.documents], ["insider filings", dataset.counts.insider_filings]].filter(([, n]) => Number(n) > 0)
+                      ["documents", dataset.counts.documents], ["insider filings", dataset.counts.insider_filings],
+                      ["events", dataset.counts.events]].filter(([, n]) => Number(n) > 0)
                       .map(([k, n]) => `${Number(n).toLocaleString("en-US")} ${k}`).join(" · ") || "—"}
                   </td>
                   {me.user.platform_admin && (

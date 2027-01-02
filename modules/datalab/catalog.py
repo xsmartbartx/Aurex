@@ -12,7 +12,7 @@ from modules.datalab.models import Dataset, LicenseRecord
 
 # Config keys that list what a dataset loads. A new release replaces them in existing datasets, so a series
 # added to the catalog is loaded after the next deployment.
-CATALOG_OWNED = ("series", "areas", "indicators", "tenors", "spreads", "contracts", "successors")
+CATALOG_OWNED = ("series", "areas", "indicators", "tenors", "spreads", "contracts", "successors", "releases")
 
 # Connectors that import one company at a time, and the job that does it.
 PER_COMPANY = {"sec_company": "ingest.company", "sec_insiders": "ingest.insiders"}
@@ -78,6 +78,50 @@ CFTC_CONTRACTS: list[dict[str, Any]] = [
     {"key": "BTC", "market": "133741", "name": "Bitcoin", "group": "crypto", "size": "5 bitcoin"},
 ]
 
+# Releases of the U.S. Bureau of Labor Statistics, copied by hand from the "Schedule of Release Dates for Principal
+# Federal Economic Indicators" of the Office of Management and Budget, because the Bureau's site refuses automated
+# clients. ``days`` is the day of the month from January to December. The next year's schedule comes out each autumn at
+# https://statspolicy.gov/policies/ and has to be added here; docs/operations.md describes it.
+BLS_RELEASES: list[dict[str, Any]] = [
+    {
+        "slug": "us-jobs",
+        "title": "U.S. jobs report",
+        "major": True,
+        "latest": "unemployment:US",
+        "days": {"2027": [8, 5, 5, 2, 7, 4, 2, 6, 3, 8, 5, 3]},
+    },
+    {
+        "slug": "us-cpi",
+        "title": "U.S. consumer prices (CPI)",
+        "major": True,
+        "latest": "inflation:US",
+        "days": {"2027": [13, 11, 10, 13, 12, 10, 14, 11, 14, 14, 10, 10]},
+    },
+    {
+        "slug": "us-ppi",
+        "title": "U.S. producer prices (PPI)",
+        "days": {"2027": [14, 12, 12, 14, 13, 11, 15, 10, 10, 15, 12, 15]},
+    },
+    {
+        "slug": "us-import-prices",
+        "title": "U.S. import and export prices",
+        "days": {"2027": [15, 17, 17, 16, 14, 16, 16, 13, 17, 19, 16, 16]},
+    },
+    {
+        "slug": "us-eci",
+        "title": "U.S. employment cost index",
+        "every": 3,
+        "days": {"2027": [29, None, None, 30, None, None, 30, None, None, 29, None, None]},
+    },
+    {
+        "slug": "us-productivity",
+        "title": "U.S. productivity and labor costs",
+        "every": 3,
+        "revised": True,
+        "days": {"2027": [None, 4, 4, None, 6, 3, None, 5, 2, None, 4, 7]},
+    },
+]
+
 _OPEN = {
     "allow_display": True,
     "allow_export": True,
@@ -140,6 +184,52 @@ LICENSES: list[dict[str, Any]] = [
         "terms_url": "https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics",
         "attribution": "Source: U.S. Department of the Treasury, daily Treasury par yield curve rates.",
         "notes": "A work of the U.S. Government, in the public domain (17 U.S.C. 105). Rates are shown unmodified.",
+        **_OPEN,
+    },
+    {
+        "code": "us-treasury-auctions",
+        "provider": "U.S. Department of the Treasury",
+        "data_class": "public",
+        "terms_url": "https://www.treasurydirect.gov/auctions/",
+        "attribution": "Source: U.S. Department of the Treasury, TreasuryDirect.",
+        "notes": "A work of the U.S. Government, in the public domain (17 U.S.C. 105).",
+        **_OPEN,
+    },
+    {
+        "code": "federal-reserve",
+        "provider": "Federal Reserve Board",
+        "data_class": "public",
+        "terms_url": "https://www.federalreserve.gov/disclaimer.htm",
+        "attribution": "Source: Board of Governors of the Federal Reserve System.",
+        "notes": "In the public domain unless marked otherwise; the Board asks to be cited as the source.",
+        **_OPEN,
+    },
+    {
+        "code": "us-bea",
+        "provider": "U.S. Bureau of Economic Analysis",
+        "data_class": "public",
+        "terms_url": "https://www.bea.gov/help/faq/147",
+        "attribution": "Source: U.S. Bureau of Economic Analysis.",
+        "notes": "May be used without specific permission; a citation is appreciated.",
+        **_OPEN,
+    },
+    {
+        "code": "us-census",
+        "provider": "U.S. Census Bureau",
+        "data_class": "public",
+        "terms_url": "https://www.census.gov/about/policies/citation.html",
+        "attribution": "Source: U.S. Census Bureau.",
+        "notes": "A work of the U.S. Government, in the public domain (17 U.S.C. 105).",
+        **_OPEN,
+    },
+    {
+        "code": "us-omb",
+        "provider": "U.S. Office of Management and Budget",
+        "data_class": "public",
+        "terms_url": "https://statspolicy.gov/policies/",
+        "attribution": "Source: U.S. Office of Management and Budget, release dates of principal federal "
+        "economic indicators.",
+        "notes": "A work of the U.S. Government, in the public domain (17 U.S.C. 105).",
         **_OPEN,
     },
     {
@@ -502,6 +592,88 @@ DATASETS: list[dict[str, Any]] = [
         "config": {"start": "2001-01-01", "overlap_days": 120, "contracts": CFTC_CONTRACTS},
         "description": "Futures positions of large speculators and hedgers in 32 currency, index, interest rate, "
         "energy, metal, agricultural and bitcoin markets since 2001. Published two days or more after the day.",
+    },
+    {
+        "code": "us-treasury-auctions",
+        "name": "U.S. Treasury auctions",
+        "provider": "U.S. Department of the Treasury",
+        "connector": "treasury_auctions",
+        "license": "us-treasury-auctions",
+        "freshness_class": "delayed",
+        "interval_minutes": 60,
+        "stale_after_minutes": 1440,
+        "config": {"start": "2010-01-01", "overlap_days": 30},
+        "description": "Auctions of U.S. Treasury bills, notes, bonds, TIPS and floating rate notes: the planned ones, "
+        "and the results since 2010 with the rate, the demand and who bought.",
+    },
+    {
+        "code": "fed-calendar",
+        "name": "Federal Reserve calendar",
+        "provider": "Federal Reserve Board",
+        "connector": "fed_calendar",
+        "license": "federal-reserve",
+        "freshness_class": "delayed",
+        "interval_minutes": 360,
+        "stale_after_minutes": 2880,
+        "description": "Interest rate decisions and minutes of the FOMC, the Beige Book, public appearances of the "
+        "Chair, industrial production and consumer credit.",
+    },
+    {
+        "code": "bea-calendar",
+        "name": "BEA release calendar",
+        "provider": "U.S. Bureau of Economic Analysis",
+        "connector": "bea_calendar",
+        "license": "us-bea",
+        "freshness_class": "delayed",
+        "interval_minutes": 720,
+        "stale_after_minutes": 4320,
+        "description": "Release dates of U.S. GDP, personal income with the PCE price index, and trade.",
+    },
+    {
+        "code": "census-calendar",
+        "name": "Census Bureau release calendar",
+        "provider": "U.S. Census Bureau",
+        "connector": "census_calendar",
+        "license": "us-census",
+        "freshness_class": "delayed",
+        "interval_minutes": 720,
+        "stale_after_minutes": 4320,
+        "description": "Release dates of U.S. retail sales, durable goods, housing and inventories.",
+    },
+    {
+        "code": "bls-calendar",
+        "name": "BLS release calendar",
+        "provider": "U.S. Office of Management and Budget",
+        "connector": "bls_calendar",
+        "license": "us-omb",
+        "freshness_class": "delayed",
+        "interval_minutes": 1440,
+        "stale_after_minutes": 4320,
+        "config": {"releases": BLS_RELEASES},
+        "description": "Release dates of the U.S. jobs report, consumer and producer prices and labor costs, from the "
+        "yearly schedule of the Office of Management and Budget. Later changes of a date are not in it.",
+    },
+    {
+        "code": "ecb-calendar",
+        "name": "ECB meeting calendar",
+        "provider": "European Central Bank",
+        "connector": "ecb_calendar",
+        "license": "ecb-website",
+        "freshness_class": "delayed",
+        "interval_minutes": 720,
+        "stale_after_minutes": 4320,
+        "description": "Interest rate decisions of the Governing Council.",
+    },
+    {
+        "code": "eurostat-calendar",
+        "name": "Eurostat release calendar",
+        "provider": "Eurostat",
+        "connector": "eurostat_calendar",
+        "license": "eurostat",
+        "freshness_class": "delayed",
+        "interval_minutes": 720,
+        "stale_after_minutes": 4320,
+        "description": "Release dates of euro area inflation, unemployment, GDP, industrial production and trade.",
     },
     {
         "code": "eurostat-macro",

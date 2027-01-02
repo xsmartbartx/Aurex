@@ -17,7 +17,7 @@ from core.errors import ValidationFailure
 from interface.api.deps import DbDep, ScopeDep
 from modules.datalab import access
 from modules.logging import record_audit
-from modules.markets import positioning, service
+from modules.markets import calendar, positioning, service
 from modules.validation import Strict, clean_text
 
 router = APIRouter(prefix="/markets", tags=["markets"])
@@ -221,14 +221,28 @@ def screener(body: ScreenRequest, scope: ScopeDep, db: DbDep) -> dict:
 
 
 @router.get("/calendar")
-def calendar(
+def calendar_agenda(
     scope: ScopeDep,
     db: DbDep,
     days_back: Annotated[int, Query(ge=0, le=365)] = 30,
     days_ahead: Annotated[int, Query(ge=0, le=365)] = 30,
-    kind: Annotated[list[str], Query()] = [],
+    kind: Annotated[list[str], Query(max_length=5)] = [],
+    region: Annotated[list[str], Query(max_length=2)] = [],
+    major: bool = False,
 ) -> dict:  # noqa: B006
-    return {"items": service.calendar(db, scope, days_back=days_back, days_ahead=days_ahead, kinds=kind)}
+    return calendar.agenda(
+        db, scope, days_back=days_back, days_ahead=days_ahead, kinds=kind, regions=region, major=major
+    )
+
+
+@router.get("/auctions")
+def auction_results(scope: ScopeDep, db: DbDep, days: Annotated[int, Query(ge=1, le=366)] = 60) -> dict:
+    return calendar.auctions(db, scope, days=days)
+
+
+@router.get("/auctions/{security}")
+def auction_history(security: str, scope: ScopeDep, db: DbDep, years: int = 5) -> dict:
+    return calendar.auction_history(db, scope, clean_text(security, max_len=20), years=years)
 
 
 # --- Watchlists -----------------------------------------------------------------------------------

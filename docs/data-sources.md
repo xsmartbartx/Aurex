@@ -14,6 +14,13 @@ License register) is the source of truth the system enforces.
 | `us-treasury-yields` | U.S. Department of the Treasury | Daily par yields, 1 month to 30 years (11 maturities), since 1990 | end of day | public | all, with attribution |
 | `curve-spreads` | AUREX calculation | 10Y-2Y and 10Y-3M U.S. Treasury spreads, 10Y-2Y euro area AAA spread, recomputed after each yield import | end of day | public | all, with attribution |
 | `cftc-positions` | U.S. CFTC | Commitments of Traders, futures only: long and short positions of large speculators and hedgers, and open interest, in 32 markets since 2001 | delayed | public | all, with attribution |
+| `us-treasury-auctions` | U.S. Department of the Treasury | Auctions of bills, notes, bonds, TIPS and floating rate notes: planned ones, and results since 2010 (rate, demand, who bought) | delayed, read hourly | public | all, with attribution |
+| `fed-calendar` | Federal Reserve Board | FOMC decisions and minutes, Beige Book, appearances of the Chair, industrial production, consumer credit | delayed | public | all, with attribution |
+| `bea-calendar` | U.S. Bureau of Economic Analysis | Release dates of GDP, personal income with PCE prices, and trade | delayed | public | all, with attribution |
+| `census-calendar` | U.S. Census Bureau | Release dates of retail sales, durable goods, housing and inventories | delayed | public | all, with attribution |
+| `bls-calendar` | U.S. Office of Management and Budget | Release dates of the jobs report, consumer and producer prices and labor costs, for 2027 | yearly schedule | public | all, with attribution |
+| `ecb-calendar` | European Central Bank | Interest rate decisions of the Governing Council | delayed | public | titles, dates and links only |
+| `eurostat-calendar` | Eurostat | Release dates of euro area inflation, unemployment, GDP, production and trade | delayed | public | all, with attribution |
 | `ecb-press` | European Central Bank | Titles and links of press releases, speeches and interviews | delayed | public | titles and links only |
 | `sec-index` | U.S. SEC (EDGAR) | Companies with tickers | historical | public | all |
 | `sec-companies` | U.S. SEC (EDGAR) | Filings (10-K, 10-Q, 8-K, 20-F) and XBRL facts for tracked companies | delayed | public | all |
@@ -40,6 +47,14 @@ License register) is the source of truth the system enforces.
   suggest that it endorses AUREX. Both sides of a report must equal the open interest; a report where they do not is
   stored as `suspect`. The market codes are in `CFTC_CONTRACTS` in the catalog. Read the history of a code before
   adding it: the size of the contract may have changed (terms and codes checked on 2026-12-31).
+- **Calendars and auctions** (terms and formats checked on 2027-01-02): the Federal Reserve Board, the BEA and the
+  Census Bureau ask to be cited; TreasuryDirect is a work of the U.S. Government in the public domain. The times of
+  FOMC decisions (2 p.m. Eastern), ECB decisions (14:15 in Frankfurt), Euro indicators (11:00) and BLS releases
+  (8:30 a.m. Eastern) are the usual ones; the publishers' calendars give the day only.
+- **U.S. Bureau of Labor Statistics:** bls.gov refuses automated clients, and AUREX respects that: it sends no request
+  there. The dates are copied by hand from the yearly "Schedule of Release Dates for Principal Federal Economic
+  Indicators" of the Office of Management and Budget (`BLS_RELEASES` in the catalog). A later change of a date is not in
+  it, and the page says so. See [operations](operations.md#yearly-release-schedule) for the next year.
 - **AUREX calculations** (`curve-spreads`): differences of two stored yields on days both exist, labeled as
   AUREX calculations that cite the Treasury and the ECB. A spread is known once both of its yields are known.
 - **SEC:** at most 10 requests per second (the connector paces at 4); automated clients send a

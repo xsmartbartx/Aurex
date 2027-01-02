@@ -883,19 +883,6 @@ def delete_workspace(session: Session, scope: Scope, workspace_id: UUID) -> None
     session.delete(row)
 
 
-def calendar(
-    session: Session, scope: Scope, *, days_back: int = 30, days_ahead: int = 30, kinds: Sequence[str] = ()
-) -> list[Any]:
-    now = datetime.now(UTC)
-    return access.calendar(
-        session,
-        scope,
-        start=now - timedelta(days=min(days_back, 365)),
-        end=now + timedelta(days=min(days_ahead, 365)),
-        kinds=kinds,
-    )
-
-
 # --- Yield curves ---------------------------------------------------------------------------------
 
 CURVES: list[dict[str, Any]] = [

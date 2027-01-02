@@ -214,6 +214,7 @@ class EventOut(Out):
     scheduled_at: datetime
     entity_id: UUID | None = None
     meta: dict[str, Any] = {}
+    dataset: str
 
 
 DatasetOut.model_rebuild()

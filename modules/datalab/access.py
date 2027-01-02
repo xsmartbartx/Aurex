@@ -790,6 +790,11 @@ def list_datasets(session: Session, scope: Scope) -> list[DatasetOut]:
             "insider_filings": session.scalar(
                 select(func.count()).select_from(InsiderFiling).where(InsiderFiling.dataset_id == dataset.id)
             ),
+            "events": session.scalar(
+                select(func.count())
+                .select_from(CalendarEvent)
+                .where(CalendarEvent.dataset_id == dataset.id, CalendarEvent.kind != "filing")  # one for each document
+            ),
         }
         item = DatasetOut.model_validate(
             {
@@ -825,20 +830,58 @@ def calendar(
     start: datetime,
     end: datetime,
     kinds: Sequence[str] = (),
-    entity_ids: Sequence[UUID] = (),
-    limit: int = 200,
+    regions: Sequence[str] = (),
+    major: bool = False,
+    security: str | None = None,
+    limit: int = 1000,
 ) -> list[EventOut]:
+    """Events between two moments, oldest first. The filters after ``kinds`` leave out events that do not say."""
+    datasets = allowed(session, scope)
     stmt = select(CalendarEvent).where(
-        CalendarEvent.dataset_id.in_(allowed(session, scope)),
+        CalendarEvent.dataset_id.in_(datasets),
         CalendarEvent.scheduled_at >= start,
         CalendarEvent.scheduled_at <= end,
     )
     if kinds:
         stmt = stmt.where(CalendarEvent.kind.in_(kinds))
-    if entity_ids:
-        stmt = stmt.where(CalendarEvent.entity_id.in_(entity_ids))
-    rows = session.scalars(stmt.order_by(CalendarEvent.scheduled_at.desc()).limit(limit))
-    return [EventOut.model_validate(r) for r in rows]
+    if regions:
+        stmt = stmt.where(CalendarEvent.meta["region"].astext.in_(regions))
+    if major:
+        stmt = stmt.where(CalendarEvent.meta["major"].astext == "true")
+    if security:
+        stmt = stmt.where(CalendarEvent.meta["security"].astext == security)
+    rows = session.scalars(stmt.order_by(CalendarEvent.scheduled_at, CalendarEvent.title).limit(limit))
+    return [
+        EventOut(
+            id=r.id,
+            kind=r.kind,
+            title=r.title,
+            scheduled_at=r.scheduled_at,
+            entity_id=r.entity_id,
+            meta=r.meta,
+            dataset=datasets[r.dataset_id][0].code,
+        )
+        for r in rows
+    ]
+
+
+class CalendarSource(NamedTuple):
+    provenance: Provenance
+    until: datetime | None  # the last event the provider has announced
+
+
+def calendar_sources(session: Session, scope: Scope, codes: Iterable[str]) -> list[CalendarSource]:
+    """Where the events come from and how far ahead each provider has published its dates."""
+    wanted = set(codes)
+    chosen = {key: pair for key, pair in allowed(session, scope).items() if pair[0].code in wanted}
+    last = dict(
+        session.execute(
+            select(CalendarEvent.dataset_id, func.max(CalendarEvent.scheduled_at))
+            .where(CalendarEvent.dataset_id.in_(chosen))
+            .group_by(CalendarEvent.dataset_id)
+        ).all()
+    )
+    return [CalendarSource(provenance(*pair), last.get(key)) for key, pair in chosen.items()]
 
 
 # --- Tenant-private documents ---------------------------------------------------------------------
