@@ -110,7 +110,7 @@ class FactIn(_In):
 
 class EventIn(_In):
     key: str = Field(min_length=1, max_length=200)
-    kind: Literal["filing", "release", "policy", "earnings"]
+    kind: Literal["filing", "release", "policy", "earnings", "auction"]
     title: str = Field(min_length=1, max_length=300)
     scheduled_at: datetime
     entity_key: str | None = None
@@ -172,6 +172,8 @@ class Batch(_In):
     events: list[EventIn] = Field(default_factory=list)
     insider_filings: list[InsiderFilingIn] = Field(default_factory=list)
     insider_coverage: list[InsiderCoverageIn] = Field(default_factory=list)
+    # The batch names every event of its dataset from this time on: a stored one it leaves out was moved or called off.
+    events_from: datetime | None = None
 
     def counts(self) -> dict[str, int]:
-        return {name: len(getattr(self, name)) for name in type(self).model_fields}
+        return {name: len(part) for name in type(self).model_fields if isinstance(part := getattr(self, name), list)}

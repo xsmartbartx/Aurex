@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 };
 
 const MODULES = [
-  { icon: CandlestickChart, name: "Markets", text: "Search, charts with indicators, watchlists, alerts, screener, correlations and an event calendar." },
+  { icon: CandlestickChart, name: "Markets", text: "Search, charts with indicators, watchlists, alerts, screener, and a calendar of rate decisions, statistics and Treasury auctions." },
   { icon: BookOpenText, name: "Intelligence", text: "Questions answered from filings, figures and your own documents, with every statement cited." },
   { icon: BriefcaseBusiness, name: "Portfolio", text: "Virtual portfolios with time-weighted returns, exposures, concentration, limits and stress scenarios." },
   { icon: FlaskConical, name: "Quant", text: "Point-in-time backtests with explicit costs and latency, out-of-sample reporting and seeded Monte Carlo." },

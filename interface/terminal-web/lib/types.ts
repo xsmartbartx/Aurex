@@ -224,7 +224,35 @@ export type Notification = {
   read: boolean;
 };
 
-export type CalendarEvent = { id: string; kind: string; title: string; scheduled_at: string; entity_id: string | null };
+export type CalendarItem = {
+  id: string; kind: "policy" | "release" | "auction" | "filing" | "earnings"; title: string; scheduled_at: string;
+  entity_id: string | null; dataset: string;
+  meta: {
+    region?: "US" | "EA"; major?: boolean; period?: string; note?: string; url?: string; reopening?: boolean;
+    offering?: number | null; usual_time?: boolean; security?: string;
+    result?: { rate: number; rate_kind: string; bid_to_cover: number } | null;
+  };
+  latest: { name: string; value: number; date: string; frequency: string } | null;
+};
+export type Agenda = {
+  as_of: string; items: CalendarItem[]; truncated: boolean; sources: { provenance: Provenance; until: string | null }[];
+};
+export type Auction = {
+  id: string; at: string; security: string; name: string; group: string; cusip: string; term: string; reopening: boolean;
+  offering: number | null; matures: string | null; rate_kind: string; rate: number; investment_rate: number | null;
+  bid_to_cover: number; bid_to_cover_usual: number | null;
+  indirect: number | null; indirect_usual: number | null; direct: number | null; dealers: number | null;
+};
+export type AuctionResults = {
+  as_of: string; engine_version: string; compared_with: number; results: Auction[];
+  securities: { key: string; name: string; group: string }[]; sources: Provenance[];
+};
+export type AuctionPoint = {
+  t: string; rate: number; bid_to_cover: number; indirect: number | null; offering: number | null; reopening: boolean;
+};
+export type AuctionHistory = {
+  security: string; name: string; rate_kind: string; engine_version: string; points: AuctionPoint[]; sources: Provenance[];
+};
 
 export type Workspace = {
   id: string;

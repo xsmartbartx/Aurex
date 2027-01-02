@@ -209,13 +209,14 @@ def empty_dataset():
     from sqlalchemy import delete, select, update
 
     from core.db import system_session
-    from modules.datalab.models import ConnectorRun, Dataset, Instrument, Series
+    from modules.datalab.models import CalendarEvent, ConnectorRun, Dataset, Instrument, Series
 
     def clear(code: str) -> None:
         with system_session() as session:
             dataset_id = session.scalar(select(Dataset.id).where(Dataset.code == code))
             session.execute(delete(Series).where(Series.dataset_id == dataset_id))  # observations cascade
             session.execute(delete(Instrument).where(Instrument.dataset_id == dataset_id))
+            session.execute(delete(CalendarEvent).where(CalendarEvent.dataset_id == dataset_id))
             session.execute(delete(ConnectorRun).where(ConnectorRun.dataset_id == dataset_id))
             session.execute(update(Dataset).where(Dataset.id == dataset_id).values(latest_ref_time=None))
 

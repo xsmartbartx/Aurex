@@ -7,9 +7,10 @@ import { api, describeError } from "@/lib/api";
 import {
   fmtAge, fmtCompact, fmtDate, fmtMove, fmtNumber, fmtPrice, fmtRatioPct, hasReturn, quoteMove, tone,
 } from "@/lib/format";
+import { dayIn, localZone, timeIn } from "@/lib/calendar";
 import { useApi } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
-import type { CalendarEvent, ChartData, Dataset, InstrumentDetail, Notification, SearchHit } from "@/lib/types";
+import type { Agenda, CalendarItem, ChartData, Dataset, InstrumentDetail, Notification, SearchHit } from "@/lib/types";
 import { Sparkline } from "./chart";
 import { ChartView, InstrumentHeader, LevelChange, WatchlistView } from "./markets";
 import { FreshnessBadge, ProvenanceLine } from "./provenance";
@@ -52,23 +53,37 @@ function QuotePanel() {
   );
 }
 
+function CalendarRow({ item, zone }: { item: CalendarItem; zone: string }) {
+  return (
+    <li className="flex items-baseline gap-3 px-3 py-1.5 text-[12px]">
+      <span className="num w-[92px] shrink-0 text-faint">
+        {fmtDate(dayIn(item.scheduled_at, zone)).slice(0, 6)} {item.kind === "filing" ? "" : timeIn(item.scheduled_at, zone)}
+      </span>
+      <Badge>{item.meta.region ?? item.kind}</Badge>
+      <span className={cx("min-w-0 truncate", item.meta.major ? "text-fg" : "text-dim")} title={item.title}>{item.title}</span>
+    </li>
+  );
+}
+
 function CalendarPanel() {
-  const { data, error } = useApi<{ items: CalendarEvent[] }>("/markets/calendar", { days_back: 365, days_ahead: 60 });
+  const { data, error } = useApi<Agenda>("/markets/calendar", { days_back: 30, days_ahead: 14 });
+  const zone = localZone();
   if (error) return <ErrorNote error={error} />;
   if (!data) return <Skeleton rows={5} />;
-  if (data.items.length === 0) {
-    return <Empty title="No events recorded">Filings and data releases appear here as they are imported.</Empty>;
+  const coming = data.items.filter((item) => item.scheduled_at > data.as_of).slice(0, 30);
+  const filings = data.items.filter((item) => item.kind === "filing").reverse().slice(0, 15);
+  if (!coming.length && !filings.length) {
+    return <Empty title="No events recorded">Releases, central bank meetings and filings appear here as they are imported.</Empty>;
   }
   return (
-    <ul className="divide-y divide-line">
-      {data.items.slice(0, 40).map((event) => (
-        <li key={event.id} className="flex items-baseline gap-3 px-3 py-1.5 text-[12px]">
-          <span className="num w-[76px] shrink-0 text-faint">{fmtDate(event.scheduled_at)}</span>
-          <Badge>{event.kind}</Badge>
-          <span className="min-w-0 truncate text-dim" title={event.title}>{event.title}</span>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="divide-y divide-line">{coming.map((item) => <CalendarRow key={item.id} item={item} zone={zone} />)}</ul>
+      {filings.length > 0 && <h3 className="border-y border-line bg-ink px-3 py-1 text-[10.5px] tracking-wide text-faint uppercase">Recent filings</h3>}
+      <ul className="divide-y divide-line">{filings.map((item) => <CalendarRow key={item.id} item={item} zone={zone} />)}</ul>
+      <p className="px-3 py-1.5 text-[11px] text-faint">
+        Times in {zone}. <Link href="/app/calendar" className="underline hover:text-fg">Full calendar</Link>
+      </p>
+    </>
   );
 }
 

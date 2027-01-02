@@ -18,7 +18,28 @@ the repository root.
 
 ### Markets (`modules/markets`)
 Charts with interval, range and indicator overlays; watchlists with pinning and sharing; alert rules and
-notifications (above, below, a daily move, or crosses above or below once, for example when a curve inverts); screener; yield curves (`GET /markets/curves?date=`: each curve on a day as known at its end, 1 month and 1 year earlier, and the 10-year minus 2-year spread from the financial engine; the spreads are also stored series `UST10Y2Y`, `UST10Y3M` and `EUR10Y2Y`, recomputed after each yield import, so they chart and alert like any instrument); macro comparison (`GET /markets/macro?date=` and `/markets/macro/{indicator}?area=&years=`: inflation, unemployment and GDP growth of 16 economies from Eurostat and the OECD, with changes in percentage points; a past date shows the periods published by then, in the figures as first loaded, so earlier revisions are included); futures positioning (below); correlations; calendar; saved workspaces. Every chart carries provenance.
+notifications (above, below, a daily move, or crosses above or below once, for example when a curve inverts); screener; yield curves (`GET /markets/curves?date=`: each curve on a day as known at its end, 1 month and 1 year earlier, and the 10-year minus 2-year spread from the financial engine; the spreads are also stored series `UST10Y2Y`, `UST10Y3M` and `EUR10Y2Y`, recomputed after each yield import, so they chart and alert like any instrument); macro comparison (`GET /markets/macro?date=` and `/markets/macro/{indicator}?area=&years=`: inflation, unemployment and GDP growth of 16 economies from Eurostat and the OECD, with changes in percentage points; a past date shows the periods published by then, in the figures as first loaded, so earlier revisions are included); futures positioning and the calendar with Treasury auctions (below); correlations; saved workspaces. Every chart carries provenance.
+
+#### Calendar and Treasury auctions (`modules/markets/calendar.py`)
+`GET /markets/calendar?days_back=&days_ahead=&kind=&region=&major=` lists, oldest first, interest rate decisions of the
+Fed and the ECB (`policy`), releases of U.S. and euro area statistics (`release`), U.S. Treasury auctions (`auction`) and
+filings of tracked companies (`filing`). `GET /markets/auctions?days=` gives the auction results of the last days and
+`GET /markets/auctions/{security}?years=` every auction of one kind of security, such as `note-10y`, since 2010.
+
+- **Seven publishers, seven datasets:** one that is down or changes its page does not hide the others. The page names
+  the ones that are not up to date, and how far ahead each has published its dates.
+- **Dates that move:** each import names every future event of its publisher. A stored one that is no longer named is
+  deleted, so a release that was moved or called off does not stay on its old day. Past events stay.
+- **Names that change:** the connectors look for releases by name. When a major one is no longer found, the run fails
+  and the stored calendar stays, instead of the release vanishing in silence.
+- **Times** are stored in UTC from the publisher's own zone, and shown in the reader's. An auction whose closing time is
+  not announced yet carries `usual_time`, and the page marks it with `~`.
+- **Latest value:** the next release of a figure AUREX stores shows its last value: euro area and U.S. inflation,
+  unemployment and GDP growth, and the ECB's deposit facility rate.
+- **Comparing auctions:** bid-to-cover and the share of indirect bidders stand against the average of the six auctions
+  before of the same kind of security. A reopened 10-year note, with 9 years and 10 or 11 months left, counts as a
+  10-year note; bills go by the weeks they have left. Cash management bills have no average: their terms differ.
+- **Shares of bidders** are of what competitive bidders got. They are left out when they do not add up.
 
 #### Futures positioning (`modules/markets/positioning.py`)
 `GET /markets/positioning?date=` gives, for 32 futures markets, the last CFTC report published by a day: long and

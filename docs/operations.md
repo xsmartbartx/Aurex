@@ -115,6 +115,13 @@ drill on staging in every release cycle; the scripts are tested with Pester in C
 Pull the new images (or check out the new tag), then run `docker compose ... up -d --build`. The
 migration job runs first; the API and worker start only after it succeeds.
 
+## Yearly release schedule
+The release dates of the U.S. Bureau of Labor Statistics are the one calendar that is not imported (see
+[data sources](data-sources.md)). Each autumn the Office of Management and Budget publishes the schedule of the next
+year at <https://statspolicy.gov/policies/> ("Schedule of Release Dates for Principal Federal Economic Indicators").
+Add the days of the new year to `BLS_RELEASES` in `modules/datalab/catalog.py`, next to the old ones, and deploy.
+Without it the dataset `bls-calendar` fails after the last date, 16 December 2027, and DataLab shows why.
+
 ## Monitoring
 
 - Logs are JSON on stdout. Alert on `"severity": "SECURITY"` and on `ingestion.failed`.

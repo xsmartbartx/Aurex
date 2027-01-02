@@ -6,7 +6,7 @@ A schema violation stops the run: nothing from it is stored and the previous ver
 import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -35,7 +35,7 @@ from modules.datalab.models import (
     Series,
 )
 from modules.datalab.quality import JUMP_LIMIT, assess, split_passages
-from modules.integration import cftc, demo, ecb, eurostat, oecd, sec, treasury
+from modules.integration import auctions, calendars, cftc, demo, ecb, eurostat, oecd, sec, treasury
 from modules.logging import Severity, log
 
 Connector = Callable[[dict[str, Any], date | None], Batch]
@@ -49,6 +49,13 @@ CONNECTORS: dict[str, Connector] = {
     "treasury_yields": treasury.fetch_yields,
     "curve_spreads": derived.fetch_curve_spreads,
     "cftc_positions": cftc.fetch_positions,
+    "treasury_auctions": auctions.fetch_auctions,
+    "fed_calendar": calendars.fetch_fed,
+    "bea_calendar": calendars.fetch_bea,
+    "census_calendar": calendars.fetch_census,
+    "bls_calendar": calendars.fetch_bls,
+    "ecb_calendar": calendars.fetch_ecb,
+    "eurostat_calendar": calendars.fetch_eurostat,
     "sec_index": sec.fetch_index,
     "sec_company": sec.fetch_company,
     "sec_insiders": sec.fetch_insiders,
@@ -419,23 +426,27 @@ def _store(session: Session, dataset: Dataset, run_id: UUID, batch: Batch, scree
 
     # Calendar events
     series_by_code = {c: r.id for c, r in series_rows.items()}
-    for event in batch.events:
+    events = {event.key: event for event in batch.events}
+    for chunk in _chunks(list(events.values())):
         stmt = pg_insert(CalendarEvent).values(
-            dataset_id=dataset.id,
-            key=event.key,
-            kind=event.kind,
-            title=event.title,
-            scheduled_at=event.scheduled_at,
-            entity_id=entity_id(event.entity_key),
-            series_id=series_by_code.get(event.series_code),
-            meta=event.meta,
+            [
+                event.model_dump(include={"key", "kind", "title", "scheduled_at", "meta"})
+                | {
+                    "dataset_id": dataset.id,
+                    "entity_id": entity_id(event.entity_key),
+                    "series_id": series_by_code.get(event.series_code),
+                }
+                for event in chunk
+            ]
         )
         session.execute(
             stmt.on_conflict_do_update(
                 index_elements=[CalendarEvent.dataset_id, CalendarEvent.key],
-                set_={"title": event.title, "scheduled_at": event.scheduled_at, "meta": event.meta},
+                set_={name: stmt.excluded[name] for name in ("title", "scheduled_at", "meta")},
             )
         )
+    if batch.events_from is not None:
+        _complete_calendar(session, dataset, batch.events_from, set(events))
     stored["events"] = len(batch.events)
 
     # Insider filings are never edited at the source: a correction is a filing of its own
@@ -465,6 +476,20 @@ def _store(session: Session, dataset: Dataset, run_id: UUID, batch: Batch, scree
         if coverage.unreadable:
             quality["unreadable_filings"] = quality.get("unreadable_filings", 0) + coverage.unreadable
     return _Stored(stored, quality, [r.id for r in series_rows.values()], new_documents)
+
+
+def _complete_calendar(session: Session, dataset: Dataset, start: datetime, named: set[str]) -> None:
+    """Forget the events from ``start`` on that the provider no longer names, and note how far the past is known."""
+    of_dataset = CalendarEvent.dataset_id == dataset.id
+    later = session.scalars(select(CalendarEvent.key).where(of_dataset, CalendarEvent.scheduled_at >= start))
+    gone = [key for key in later if key not in named]
+    for keys in _chunks(gone):
+        session.execute(delete(CalendarEvent).where(of_dataset, CalendarEvent.key.in_(keys)))
+    if gone:
+        log("datalab", "calendar.events_withdrawn", dataset=dataset.code, count=len(gone))
+    dataset.latest_ref_time = session.scalar(
+        select(func.max(CalendarEvent.scheduled_at)).where(of_dataset, CalendarEvent.scheduled_at <= utcnow())
+    )
 
 
 def _cover_insiders(session: Session, entity_id: UUID, coverage: InsiderCoverageIn) -> None:
