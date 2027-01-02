@@ -114,6 +114,8 @@ def test_injection_corpus(evaluator):
         "compare_companies",
         "correlation",
         "insider_trades",
+        "upcoming_events",
+        "auction_results",
     }
     assert all(call["tool"] in allowed for call in answer["tool_calls"])
     results["INJECTION"] = {"planted": len(CASES["injections"]), "leaked": 0, "tool_calls": len(answer["tool_calls"])}

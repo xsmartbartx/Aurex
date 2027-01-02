@@ -41,6 +41,16 @@ filings of tracked companies (`filing`). `GET /markets/auctions?days=` gives the
   10-year note; bills go by the weeks they have left. Cash management bills have no average: their terms differ.
 - **Shares of bidders** are of what competitive bidders got. They are left out when they do not add up.
 
+Reminders before events (`POST /markets/alerts/events`; they share the list, the plan limit and the notifications of
+the other alerts):
+- A reminder names a topic of `GET /markets/calendar/topics` (one release, one decision, the auctions of one security,
+  or every major event) and how long before to tell its owner, from 5 minutes to 7 days.
+- The worker looks every 30 seconds, in a thread of its own, so that a long import holds nothing back. Events at one
+  moment make one notification. An event that is already nearer than the notice is told at once.
+- A rule remembers what it told and for which time. An event that moves is told again, marked as a new time.
+- When two rules of one member with the same notice find the same event, only the wider one is reported.
+- Times in the message are in the time zone of the browser that set the reminder.
+
 #### Futures positioning (`modules/markets/positioning.py`)
 `GET /markets/positioning?date=` gives, for 32 futures markets, the last CFTC report published by a day: long and
 short contracts of large speculators (the CFTC's non-commercial traders), their net position, its share of open
@@ -85,6 +95,10 @@ Insider transactions (`GET /intelligence/insiders?days=&date=`, one company at `
 - The Research and Earnings agents read the same trades (tool `insider_trades`): totals, the largest buyers and
   sellers and the latest trades of one company, or the tracked companies with the most. A company whose filings are
   not read, or whose data is not cleared for the engine in use, is reported as a gap, never as one without trades.
+
+Questions about the calendar: the Research and Macro agents read the next events (tool `upcoming_events`) and the last
+auctions against the six before (tool `auction_results`). `modules/intelligence/calendar_terms.py` says which words name
+which event. A topic without an announced date is reported as a gap.
 
 Alerts on insider trades (`POST /markets/alerts/insiders`; they share the list, the plan limit and the notifications
 of the other alerts, and Markets evaluates them after each import):

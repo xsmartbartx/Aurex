@@ -24,6 +24,7 @@ from modules.graph import seed as graph_seed
 from modules.integration import sec
 from modules.intelligence import service as intelligence
 from modules.logging import Severity, log
+from modules.markets import reminders
 from modules.markets import service as markets
 from pipelines import jobs
 from security import auth, nexora_plans
@@ -31,6 +32,7 @@ from security.controls import screen_content
 
 IDLE_SLEEP = 2.0
 SCHEDULE_EVERY = 60.0
+REMIND_EVERY = 30.0
 _running = True
 
 
@@ -227,12 +229,24 @@ def _lane(name: str, *, only: tuple[str, ...] = (), exclude: tuple[str, ...] = (
             time.sleep(IDLE_SLEEP if not only else 0.5)
 
 
+def _remind() -> None:
+    """Reminders have a thread of their own: an import that takes minutes must not hold one back."""
+    while _running:
+        try:
+            with system_session() as session:
+                reminders.remind(session)
+        except Exception as exc:  # noqa: BLE001 - tried again on the next round
+            log("pipeline", "reminders.failed", Severity.ERROR, error=type(exc).__name__)
+        time.sleep(REMIND_EVERY)
+
+
 def main() -> None:
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
     log("pipeline", "worker.started", lanes=["interactive", "background"])
     interactive = threading.Thread(target=_lane, args=("interactive",), kwargs={"only": INTERACTIVE}, daemon=True)
     interactive.start()
+    threading.Thread(target=_remind, daemon=True).start()
     _lane("background", exclude=INTERACTIVE, schedule=True)
     interactive.join(timeout=30)
     log("pipeline", "worker.stopped")

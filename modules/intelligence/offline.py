@@ -9,6 +9,7 @@ import re
 from typing import Any
 
 from modules.analysis.engine import Draft, RunContext
+from modules.intelligence import calendar_terms
 
 Statement = tuple[str, list[str], bool]
 
@@ -247,6 +248,19 @@ _RANGE = [
     (r"3.?month|quarter", "3M"),
     (r"1.?month|\bmonth\b", "1M"),
 ]
+# The term of a security, such as "10-year" in "the 10-year Treasury yield", is not a period to look back over.
+_MATURITY = re.compile(
+    r"\b(?:\d+|two|three|five|seven|ten|twenty|thirty)[ -]?(?:year|yr|y|month)\b"
+    r"(?=(?:[ ,]+(?:and|or|vs|versus|minus|to|the|u\.?s\.?|german|euro|area|government|sovereign|aaa|constant|maturity"
+    r"|spot|par|real|breakeven|inflation|treasury|\d+[ -]?(?:year|yr|y|month)))*"
+    r"[ ,]+(?:yields?|rates?|spreads?|notes?|bonds?|bills?|bunds?|gilts?|tips|frns?|treasur(?:y|ies)|auctions?|spot))"
+)
+
+
+def _span(question: str) -> str:
+    """The period a question asks about: a year when it names none."""
+    text = _MATURITY.sub(" ", question.lower())
+    return next((code for pattern, code in _RANGE if re.search(pattern, text)), "1Y")
 
 
 def _money(value: float, unit: str) -> str:
@@ -273,8 +287,29 @@ def _fmt(value: float, unit: str) -> str:
     return f"{value:,.4f}".rstrip("0").rstrip(".") + (f" {unit}" if unit else "")
 
 
+def _level(value: float, unit: str) -> str:
+    """The value of a series. Interest rates move in quarters of a point, so 2.75% must not become 2.8%."""
+    if unit != "percent":
+        return _fmt(value, unit)
+    text = f"{value:.2f}"
+    return f"{text[:-1] if text.endswith('0') else text}%"
+
+
+def _demand(value: float, unit: str) -> str:
+    return f"{value:.1f}%" if unit == "percent" else f"{value:.2f}"
+
+
 # Sections that answer a question which names no company or instrument.
-_STANDALONE = ("Impact paths", "Portfolio", "Theses", "Insider trades in the tracked companies")
+_STANDALONE = (
+    "Impact paths",
+    "Portfolio",
+    "Theses",
+    "Insider trades in the tracked companies",
+    "Coming up",
+    "Treasury auctions",
+)
+# What an event would do is a question for the impact graph, its date is not.
+_EFFECTS = re.compile(r"\b(?:affect|impact|effect|influence|mean for|consequence|happens? to|transmi|scenario)")
 
 
 class OfflineEngine:
@@ -296,6 +331,8 @@ class OfflineEngine:
             steps += 1
             return run.call(name, kwargs)
 
+        dates = calendar_terms.read(question) if "upcoming_events" in available else None
+        on_calendar = dates is not None and dates.asked
         if run.agent.name == "data_quality":
             sections.append(("Dataset status", self._datasets(call("dataset_status"))))
         for name, heading in (
@@ -303,20 +340,30 @@ class OfflineEngine:
             ("thesis_status", "Theses"),
             ("impact_paths", "Impact paths"),
         ):
+            if name == "impact_paths" and on_calendar and not _EFFECTS.search(lowered):
+                continue
             if name in available and name in run.agent.tools:
                 result = call(name, **self._extra_input(name, run))
                 statements = [(s["text"], s["evidence"], False) for s in result.get("statements", [])]
                 if statements:
                     sections.append((heading, statements))
 
-        subjects, unmatched = self._subjects(run, call)
+        if on_calendar:
+            about = question if dates.named.topics or dates.named.auctions else None
+            if dates.ahead:
+                sections.append(("Coming up", self._events(call("upcoming_events", about=about, days=dates.days))))
+            if dates.results:
+                security = question if dates.named.securities else None
+                sections.append(("Treasury auctions", self._auctions(call("auction_results", security=security))))
+        # The words that name events are not names of companies or indicators.
+        subjects, unmatched = self._subjects(run, call, dates.named.rest if on_calendar else question)
         insider = "insider_trades" in available and _INSIDERS.search(lowered) is not None
         topic = re.sub(r"\bsales\b|\binterest(?:ed)? in\b", " ", lowered) if insider else lowered
         wanted = [items for _, pattern, items in _TOPICS if re.search(pattern, topic)]
         # Insiders alone are asked about: the answer is their trades, without the figures of every company answer.
         only_insiders = insider and not wanted
         metrics = list(dict.fromkeys(m for group in wanted for m in group)) or _DEFAULT
-        span = next((code for pattern, code in _RANGE if re.search(pattern, lowered)), "1Y")
+        span = _span(question)
 
         compared: dict[str, dict[str, dict[str, Any]]] = {}
         for subject in subjects:
@@ -365,7 +412,7 @@ class OfflineEngine:
             or question
         )
         # A question about a named company that is not in the data is not answered from other companies' filings.
-        if (unmatched and not subjects and not own) or (only_insiders and not own):
+        if (unmatched and not subjects and not own) or ((only_insiders or (on_calendar and not subjects)) and not own):
             targets = []
         for target in targets[:3]:
             result = call("search_documents", query=terms, company=target, source="organization" if own else "all")
@@ -414,12 +461,12 @@ class OfflineEngine:
             return {"portfolio": run.context.get("portfolio")}
         return {"thesis": run.context.get("thesis")}
 
-    def _subjects(self, run: RunContext, call) -> tuple[list[dict[str, Any]], list[str]]:
-        question = run.question.replace("/", "")
+    def _subjects(self, run: RunContext, call, text: str) -> tuple[list[dict[str, Any]], list[str]]:
+        question = text.replace("/", "")
         candidates: list[str] = []
         if run.context.get("symbol"):
             candidates.append(str(run.context["symbol"]))
-        lowered = run.question.lower()
+        lowered = text.lower()
         missing: list[str] = []
         if _POSITIONS.search(lowered):
             markets, missing = _named_futures(lowered)
@@ -427,7 +474,7 @@ class OfflineEngine:
         candidates += re.findall(r"\b[A-Z][A-Z0-9]{1,9}(?:\.[A-Z]{1,5})?\b", question)
         candidates += re.findall(r"\b[A-Z][a-z]{2,}(?:\s[A-Z][a-z]{2,}){0,2}\b", question)
         for pattern, symbol in _MACRO:
-            if re.search(pattern, run.question.lower()):
+            if re.search(pattern, lowered):
                 candidates.append(symbol)
         found: dict[str, dict[str, Any]] = {}
         unmatched = list(missing)
@@ -491,14 +538,15 @@ class OfflineEngine:
             return []
         by = {e["measure"]: e for e in evidence}
         last = by["latest value"]
-        level = _fmt(last["value"], last["unit"])
+        level = _level(last["value"], last["unit"])
         out: list[Statement] = [
             (f"{result['name']} ({result['symbol']}) stood at {level} on {last['date']}.", [last["id"]], False)
         ]
         for measure, item in by.items():
             if measure == "latest value":
                 continue
-            out.append((f"{measure}: {_fmt(item['value'], item['unit'])}.", [item["id"]], False))
+            shown = _level if measure.startswith(("High", "Low")) else _fmt
+            out.append((f"{measure}: {shown(item['value'], item['unit'])}.", [item["id"]], False))
         return out
 
     @staticmethod
@@ -551,6 +599,47 @@ class OfflineEngine:
                 worth = _money(row["value"], row["unit"])
                 text = f"{company['company']}: insider {side} of {worth} over {result['range']}, by {by}."
                 out.append((text, [row["id"]], False))
+        return out
+
+    @staticmethod
+    def _events(result: dict[str, Any]) -> list[Statement]:
+        out: list[Statement] = []
+        for event in result.get("events", []):
+            about = "" if event["time_announced"] else "about "
+            detail = f", {event['detail']}" if event["detail"] else ""
+            size = f", {_money(event['offering_usd'], 'USD')}" if event["offering_usd"] else ""
+            text = (
+                f"{event['title']}{detail}: {event['weekday']} {event['date']}, {about}{event['time_utc']} UTC{size}."
+            )
+            out.append((text, [event["id"]], False))
+            if latest := event["latest"]:
+                value = _level(latest["value"], "percent")
+                out.append((f"{latest['name']} stood at {value} on {latest['date']}.", [latest["id"]], False))
+        return out
+
+    @staticmethod
+    def _auctions(result: dict[str, Any]) -> list[Statement]:
+        out: list[Statement] = []
+        for row in result.get("auctions", []):
+            what = f"{row['name']}{', reopened,' if row['reopening'] else ''}"
+            size = f" {_money(row['offering'], 'USD')} of the" if row["offering"] else " the"
+            text = f"On {row['date']} the Treasury sold{size} {what} at a {row['rate_kind']} of {row['rate']:.3f}%."
+            out.append((text, [row["id"]], False))
+            for name, label, unit in (
+                ("bid_to_cover", "Bid-to-cover", "ratio"),
+                ("indirect", "Indirect bidders", "percent"),
+            ):
+                if row[name] is None:
+                    continue
+                shown, ids = _demand(row[name], unit), [row["id"]]
+                against = ""
+                if usual := row["usual"].get(name):
+                    ids.append(usual["id"])
+                    against = (
+                        f", against an average of {_demand(usual['average_of_six_before'], unit)} in the six before"
+                    )
+                took = "took" if name == "indirect" else "was"
+                out.append((f"{label} {took} {shown}{against} ({row['date']}).", ids, False))
         return out
 
     @staticmethod

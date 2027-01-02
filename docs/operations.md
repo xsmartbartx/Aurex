@@ -7,7 +7,7 @@
 | `db` | `pg_isready` | PostgreSQL 17. The application role `aurex_app` and row-level security policies are created by the migration job. |
 | `migrate` | exits 0 | Runs migrations, security policies, the license register, the dataset catalog and the curated graph. Safe to re-run. |
 | `api` | `GET /api/v1/health` | Returns 200 when the database answers. |
-| `worker` | logs `worker.started` | Schedules imports every minute; answers questions; refreshes alerts, theses and the graph after imports. |
+| `worker` | logs `worker.started` | Schedules imports every minute; answers questions; refreshes alerts, theses and the graph after imports; sends calendar reminders every 30 seconds. |
 | `web` | `GET /` | Next.js standalone server. |
 | `proxy` | ports 80/443 | Caddy with automatic certificates for `AUREX_DOMAIN` (production overlay). |
 

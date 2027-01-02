@@ -1,4 +1,4 @@
-"""What an import brought that alerts have not looked at yet."""
+"""What alerts look at: what an import brought that they have not seen yet, and the events that come next."""
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -9,8 +9,8 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from core.types import utcnow
-from modules.datalab.access import insider_columns, insider_line
-from modules.datalab.models import Entity, InsiderFiling, InsiderTransaction
+from modules.datalab.access import FOLLOWED_KINDS, event_topic, insider_columns, insider_line
+from modules.datalab.models import CalendarEvent, Dataset, Entity, InsiderFiling, InsiderTransaction
 
 # The first import of a company brings a year of filings. Only these many days of them are news.
 NEWS_DAYS = 14
@@ -69,3 +69,47 @@ def take_insider_news(session: Session) -> list[InsiderNews]:
             )
         )
     return news
+
+
+@dataclass(frozen=True)
+class EventNews:
+    """An event of the calendar that is about to happen."""
+
+    id: UUID
+    topic: str | None
+    title: str
+    at: datetime
+    major: bool
+    region: str | None
+    period: str
+    offering: float | None  # size of an auction
+    usual_time: bool  # the publisher has not said the time yet
+
+
+def upcoming_events(session: Session, start: datetime, end: datetime) -> list[EventNews]:
+    """Decisions, releases and auctions after ``start`` and until ``end``, oldest first, for every tenant."""
+    rows = session.scalars(
+        select(CalendarEvent)
+        .join(Dataset, CalendarEvent.dataset_id == Dataset.id)
+        .where(
+            Dataset.tenant_id.is_(None),
+            CalendarEvent.kind.in_(FOLLOWED_KINDS),
+            CalendarEvent.scheduled_at > start,
+            CalendarEvent.scheduled_at <= end,
+        )
+        .order_by(CalendarEvent.scheduled_at, CalendarEvent.title)
+    )
+    return [
+        EventNews(
+            id=row.id,
+            topic=event_topic(row.kind, row.key, row.meta),
+            title=row.title,
+            at=row.scheduled_at,
+            major=bool(row.meta.get("major")),
+            region=row.meta.get("region"),
+            period=row.meta.get("period") or "",
+            offering=row.meta.get("offering"),
+            usual_time=bool(row.meta.get("usual_time")),
+        )
+        for row in rows
+    ]

@@ -1,4 +1,4 @@
-import type { Auction, AuctionPoint, CalendarItem } from "./types";
+import type { Auction, AuctionPoint, CalendarItem, EventAlert } from "./types";
 
 // A calendar is read in the reader's own time; the rest of the terminal uses UTC.
 export const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -82,4 +82,31 @@ export function auctionLine(points: AuctionPoint[], measure: AuctionMeasure): { 
     if (value !== null) days.set(point.t, value);
   }
   return [...days].map(([t, v]) => ({ t, v }));
+}
+
+export const LEADS = [
+  { minutes: 15, label: "15 minutes" }, { minutes: 60, label: "1 hour" }, { minutes: 180, label: "3 hours" },
+  { minutes: 1440, label: "1 day" }, { minutes: 10080, label: "1 week" },
+] as const;
+
+export const TOPIC_GROUPS = [
+  { label: "Major events", kind: null }, { label: "Central banks", kind: "policy" }, { label: "Statistics", kind: "release" },
+  { label: "Auctions", kind: "auction" },
+] as const;
+
+function leadText(minutes: number): string {
+  const known = LEADS.find((lead) => lead.minutes === minutes);
+  if (known) return known.label;
+  const [size, unit] = minutes % 1440 === 0 ? [1440, "days"] : minutes % 60 === 0 ? [60, "hours"] : [1, "minutes"];
+  return `${minutes / size} ${unit}`;
+}
+
+/** One reminder in words: "U.S. consumer prices (CPI), 1 hour before". */
+export const describeReminder = (alert: Pick<EventAlert, "topic" | "threshold">): string =>
+  `${alert.topic.name}, ${leadText(alert.threshold)} before`;
+
+/** Whether one of the reminders that are on covers an event. The rule is the one the API follows. */
+export function isFollowed(item: Pick<CalendarItem, "topic" | "meta">, alerts: Pick<EventAlert, "topic" | "active">[]): boolean {
+  const broad = item.meta.major ? ["major", `major:${item.meta.region}`] : [];
+  return alerts.some(({ active, topic }) => active && (topic.key === item.topic || broad.includes(topic.key)));
 }

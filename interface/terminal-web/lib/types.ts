@@ -226,13 +226,22 @@ export type Notification = {
 
 export type CalendarItem = {
   id: string; kind: "policy" | "release" | "auction" | "filing" | "earnings"; title: string; scheduled_at: string;
-  entity_id: string | null; dataset: string;
+  entity_id: string | null; dataset: string; topic: string | null;
   meta: {
     region?: "US" | "EA"; major?: boolean; period?: string; note?: string; url?: string; reopening?: boolean;
     offering?: number | null; usual_time?: boolean; security?: string;
     result?: { rate: number; rate_kind: string; bid_to_cover: number } | null;
   };
   latest: { name: string; value: number; date: string; frequency: string } | null;
+};
+/** What a reminder follows: one release, the auctions of one security, or every major event (without a kind). */
+export type Topic = {
+  key: string; name: string; kind: "policy" | "release" | "auction" | null; region: "US" | "EA" | null; major: boolean;
+  next: string | null;
+};
+export type EventAlert = {
+  id: string; kind: "event"; topic: Pick<Topic, "key" | "name" | "next">; threshold: number; active: boolean;
+  last_triggered_at: string | null;
 };
 export type Agenda = {
   as_of: string; items: CalendarItem[]; truncated: boolean; sources: { provenance: Provenance; until: string | null }[];

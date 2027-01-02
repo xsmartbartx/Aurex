@@ -1,16 +1,19 @@
 "use client";
 
+import { Bell } from "lucide-react";
 import { useMemo, useState } from "react";
+import { AlertsButton, useAlerts } from "@/components/alerts-dialog";
 import { LineChart } from "@/components/chart";
+import { EventReminders } from "@/components/event-reminders";
 import { ProvenanceLine } from "@/components/provenance";
 import { Button, cx, Empty, ErrorNote, Panel, Segmented, Skeleton } from "@/components/ui";
 import {
   AUCTION_GROUPS, type AuctionGroup, auctionLine, type AuctionMeasure, auctionsIn, byDay, dayIn, dayTitle, distance,
-  fmtOffering, localZone, periodOf, RATE_NAME, timeIn,
+  fmtOffering, isFollowed, localZone, periodOf, RATE_NAME, timeIn,
 } from "@/lib/calendar";
 import { fmtDate, fmtNumber } from "@/lib/format";
 import { useApi, useStored } from "@/lib/hooks";
-import type { Agenda, Auction, AuctionHistory, AuctionResults, CalendarItem } from "@/lib/types";
+import type { Agenda, Auction, AuctionHistory, AuctionResults, CalendarItem, EventAlert } from "@/lib/types";
 
 const AHEAD = [{ value: "14", label: "2 weeks" }, { value: "31", label: "Month" }, { value: "92", label: "3 months" }, { value: "365", label: "Year" }] as const;
 const REGIONS = [{ value: "", label: "All" }, { value: "US", label: "U.S." }, { value: "EA", label: "Euro area" }] as const;
@@ -42,8 +45,11 @@ function Detail({ item }: { item: CalendarItem }) {
   );
 }
 
-function Event({ item, zone, over, onSecurity }: { item: CalendarItem; zone: string; over: boolean; onSecurity: (key: string) => void }) {
+type Actions = { reminders: EventAlert[]; onSecurity: (key: string) => void; onRemind: (topic: string) => void };
+
+function Event({ item, zone, over, reminders, onSecurity, onRemind }: { item: CalendarItem; zone: string; over: boolean } & Actions) {
   const { meta } = item;
+  const followed = isFollowed(item, reminders);
   const more = [meta.period, meta.reopening && "reopening", meta.note].filter(Boolean).join(" · ");
   return (
     <li className={cx("flex items-start gap-3 px-3 py-1.5 text-[12px]", over && "opacity-60")}>
@@ -63,11 +69,17 @@ function Event({ item, zone, over, onSecurity }: { item: CalendarItem; zone: str
         {more && <span className="ml-2 text-[11px] text-faint">{more}</span>}
       </span>
       <span className="num shrink-0 text-right text-[11.5px] text-dim"><Detail item={item} /></span>
+      {/* Takes its place when the event is over too, so that the figures stay in line. */}
+      <button type="button" onClick={() => onRemind(item.topic!)} disabled={over || !item.topic} aria-haspopup="dialog"
+              aria-label={`Remind me before: ${item.title}`} title={followed ? "You have a reminder for this" : "Remind me before this"}
+              className={cx("shrink-0 self-center disabled:invisible", followed ? "text-gold" : "text-faint hover:text-fg")}>
+        <Bell size={12} />
+      </button>
     </li>
   );
 }
 
-function AgendaList({ data, zone, onSecurity }: { data: Agenda; zone: string; onSecurity: (key: string) => void }) {
+function AgendaList({ data, zone, ...actions }: { data: Agenda; zone: string } & Actions) {
   const today = dayIn(data.as_of, zone);
   const days = useMemo(() => byDay(data.items, zone), [data.items, zone]);
   if (!days.length) return <Empty title="Nothing in this period">Choose a longer period or fewer filters.</Empty>;
@@ -79,7 +91,7 @@ function AgendaList({ data, zone, onSecurity }: { data: Agenda; zone: string; on
             {dayTitle(day, today)}<span className="text-faint">{distance(day, today)}</span>
           </h3>
           <ul className="divide-y divide-line">
-            {items.map((item) => <Event key={item.id} item={item} zone={zone} over={item.scheduled_at <= data.as_of} onSecurity={onSecurity} />)}
+            {items.map((item) => <Event key={item.id} item={item} zone={zone} over={item.scheduled_at <= data.as_of} {...actions} />)}
           </ul>
         </section>
       ))}
@@ -209,6 +221,8 @@ export default function CalendarPage() {
     ...(region ? { region: [region] } : {}), ...(weight ? { major: true } : {}),
   });
   const auctions = useApi<AuctionResults>("/markets/auctions");
+  const reminders = useAlerts<EventAlert>("event");
+  const [asked, setAsked] = useState<string | null>(null); // the topic the reminder form is open on
   const shown = agenda.data ?? agenda.previous;
   const securities = auctions.data?.securities ?? [];
   const security = securities.some((s) => s.key === picked) ? picked : securities[0]?.key;
@@ -222,12 +236,14 @@ export default function CalendarPage() {
         <Segmented label="Kind of event" value={kind} options={KINDS} onChange={setKind} />
         <Segmented label="Importance" value={weight} options={WEIGHT} onChange={setWeight} />
         <Button size="sm" aria-pressed={past} onClick={() => setPast(!past)}>{past ? "Hide the past" : "Show last 2 weeks"}</Button>
+        <AlertsButton label="Reminders" alerts={reminders} onClick={() => setAsked("major")} />
+        <EventReminders asked={asked} onClose={() => setAsked(null)} alerts={reminders} />
         <span className="ml-auto text-[11px] text-faint">Times in <span className="text-dim">{zone}</span></span>
       </div>
       <div className="grid grid-cols-1 items-start gap-2 xl:grid-cols-[minmax(0,6fr)_minmax(0,5fr)]">
         <Panel title="Coming up" footer={shown && <Sources data={shown} />}>
           {agenda.error ? <ErrorNote error={agenda.error} onRetry={agenda.reload} /> : !shown ? <Skeleton rows={12} />
-            : <AgendaList data={shown} zone={zone} onSecurity={setPicked} />}
+            : <AgendaList data={shown} zone={zone} reminders={reminders.items ?? []} onSecurity={setPicked} onRemind={setAsked} />}
         </Panel>
         <div className="flex min-w-0 flex-col gap-2">
           {auctions.error ? <ErrorNote error={auctions.error} onRetry={auctions.reload} /> : !auctions.data ? <Skeleton rows={12} /> : !security ? (
