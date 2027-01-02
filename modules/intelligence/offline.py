@@ -29,14 +29,6 @@ _STOP = {
     "ARE",
     "DOES",
     "DO",
-    "DID",
-    "HAS",
-    "HAVE",
-    "HAD",
-    "WAS",
-    "WERE",
-    "WILL",
-    "ANY",
     "COMPARE",
     "SHOW",
     "GIVE",
@@ -281,7 +273,7 @@ _FILINGS = [
         "owners",
     ),
     (
-        r"\b(?:when|what day|which day|last time)\b.*\b(?:results|earnings|quarter|report)\b"
+        r"\b(?:when|what day|which day) (?:do|does|did|will|is|are|was|were)\b.*\b(?:results|earnings|report)\b"
         r"|\b(?:results|earnings) (?:dates?|days?|calendar|season)\b"
         r"|\b(?:who|companies) (?:has |have )?(?:report|publish|announc)\w* (?:results|earnings)\b",
         "results",
@@ -312,6 +304,9 @@ _FILINGS = [
 _WRITES = re.compile(
     r"\b(?:says?|said|describ\w+|expla\w+|discuss\w*|mention\w*|risks?|strateg\w+|why|how|a?effects?)\b"
 )
+# A verb that opens a question is not a part of the name after it. An adjective after it is not a name: "Are European".
+_OPENS = re.compile(r"(?:Does|Did|Has|Have|Had|Was|Were|Will|Are|Can|Could|Compare|Any)(?:\s|$)")
+_OF_A_PLACE = re.compile(r"\w+(?:an|ish|ese|ern)|French|Dutch|Swiss|Greek")
 # Words of such a question that could be taken for a company.
 _FILING_NOISE = re.compile(r"\b(?:CEO|CFO|COO|SEC|8-?K|10-?[KQ]|13[DG]|[Ss]chedule|[Ff]orm)\b")
 
@@ -428,6 +423,8 @@ class OfflineEngine:
         may_file = "company_filings" in available and not on_calendar
         text = dates.named.rest if on_calendar else question
         subjects, unmatched = self._subjects(run, call, _FILING_NOISE.sub(" ", text) if may_file else text)
+        if subjects and not any(subject["has_issuer"] for subject in subjects):
+            may_file = False  # a rate or a currency has no filings
         insider = "insider_trades" in available and _INSIDERS.search(lowered) is not None
         filed = _filing_kinds(lowered) if may_file else []
         topic = re.sub(r"\bsales\b|\binterest(?:ed)? in\b", " ", lowered) if insider else lowered
@@ -560,10 +557,10 @@ class OfflineEngine:
             candidates += [f"COT.{key}" for key in markets]
         candidates += re.findall(r"\b[A-Z][A-Z0-9]{1,9}(?:\.[A-Z]{1,5})?\b", question)
         for words in re.findall(r"\b[A-Z][a-z]{2,}(?:\s[A-Z][a-z]{2,}){0,2}\b", question):
-            name = words.split()
-            while name and name[0].upper() in _STOP:  # "Has Tesla" is a question about Tesla
-                name.pop(0)
-            candidates += [" ".join(name)] if name else []
+            opened = _OPENS.match(words)  # "Has Tesla" asks about Tesla, and "Has" alone is not Hasbro (HAS)
+            name = words[opened.end() :] if opened else words
+            if name and not (opened and _OF_A_PLACE.fullmatch(name)):
+                candidates.append(name)
         for pattern, symbol in _MACRO:
             if re.search(pattern, lowered):
                 candidates.append(symbol)
@@ -571,7 +568,7 @@ class OfflineEngine:
         unmatched = list(missing)
         candidates = [c for c in candidates if not any(c.lower() in name for name in missing)]
         for candidate in list(dict.fromkeys(candidates))[:10]:
-            if candidate.upper() in _STOP or len(found) >= 4:
+            if candidate.upper() in _STOP or candidate.split()[0].upper() in _STOP or len(found) >= 4:
                 continue
             hit = False
             for match in call("find_companies", query=candidate).get("matches", []):

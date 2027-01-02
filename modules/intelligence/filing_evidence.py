@@ -79,7 +79,7 @@ def collect(
     if topic == "results":
         run.ledger.gap("Companies announce the day of their next results themselves. Those dates are not in the data.")
         if company:
-            rows = found.get(known[0].id, [])
+            rows = load(end - timedelta(days=400), "results").get(known[0].id, [])  # whatever the range is
             day = filings.results_a_year_ago(rows, end, ahead=RESULTS_AHEAD)
             row = next((r for r in rows if r["filed_on"] == day), None)
             result["a_year_ago"] = evidence.filing(known[0], row) if row else None

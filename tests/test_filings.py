@@ -16,7 +16,7 @@ from modules.analysis.engine import Limits, RunContext
 from modules.datalab.ingestion import _move, run_dataset
 from modules.datalab.models import CompanyFiling, ConnectorRun, Dataset, Entity, Instrument, LicenseRecord
 from modules.datalab.news import take_filing_news
-from modules.intelligence.offline import _filing_kinds
+from modules.intelligence.offline import OfflineEngine, _filing_kinds
 from modules.intelligence.tools import AGENTS, Toolbox
 from modules.markets import filing_alerts
 from modules.markets.models import AlertRule
@@ -534,6 +534,8 @@ def test_filings_not_cleared_for_an_external_model_stay_out(edgar, issuer, make_
         ("what is the 10-year yield?", "-"),
         ("compare revenue of apple and microsoft", "-"),
         ("how large is the debt of orca?", "-"),
+        ("how do yields move when the jobs report comes out?", "-"),
+        ("when did inflation peak this quarter?", "-"),
     ],
 )
 def test_which_questions_are_about_filings(question, topic):
@@ -543,6 +545,34 @@ def test_which_questions_are_about_filings(question, topic):
 def test_two_things_can_be_asked_at_once():
     assert _filing_kinds("who owns alphabet, and did its directors change recently?") == ["owners", "management"]
     assert _filing_kinds("any recent filings on a cyber incident?") == ["1.05"]
+
+
+@pytest.mark.parametrize(
+    ("question", "asked"),
+    [
+        ("Has Tesla changed its auditor?", ["Tesla"]),
+        ("Does Goldman Sachs have red flags?", ["Goldman Sachs"]),
+        ("Compare Apple and Microsoft", ["Apple", "Microsoft"]),
+        ("Has the auditor of Tesla changed?", ["Tesla"]),  # and not Hasbro, whose symbol is HAS
+        ("How volatile was HAS last year?", ["HAS"]),
+        ("Which American companies were hacked?", []),
+        ("Are European banks at risk?", []),
+        ("Any new directors at Apple?", ["Apple"]),
+    ],
+)
+def test_which_names_a_question_holds(question, asked):
+    run = RunContext(
+        agent=AGENTS["research"],
+        question=question,
+        context={},
+        tools=[],
+        entitlements=frozenset(),
+        limits=Limits(),
+        screen=None,
+    )
+    looked_up = []
+    OfflineEngine()._subjects(run, lambda name, query: looked_up.append(query) or {}, question)
+    assert looked_up == asked
 
 
 def test_what_a_company_writes_about_an_event_still_comes_from_its_documents(make_account):
