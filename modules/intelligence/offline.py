@@ -83,6 +83,13 @@ _STOP = {
     "DESCRIBE",
     "LIST",
     "FIND",
+    "SPECULATIVE",
+    "SPECULATORS",
+    "POSITION",
+    "POSITIONS",
+    "POSITIONING",
+    "FUTURES",
+    "NET",
     "INSIDER",
     "INSIDERS",
     "DIRECTORS",
@@ -134,6 +141,11 @@ _FUTURES = [
     (r"\bcattle\b", "CATTLE"),
     (r"bitcoin|\bbtc\b", "BTC"),
 ]
+# Markets with reports that are not in the data. Their names hold those of others: heating oil is not crude oil.
+_OTHER_FUTURES = re.compile(
+    r"\b(?:(?:heating|fuel|gas|palm|canola|soy(?:bean|a)?) ?oil|brent(?: crude)?(?: oil)?|soy(?:bean|a)? ?meal"
+    r"|feeder cattle|lean hogs?|palladium|cocoa|cotton|ether(?:eum)?)\b"
+)
 # Treasury futures are named by maturity. "10-year" counts when it names a note or bond ("2- and 10-year Treasury
 # notes", "the Treasury 10-year"), not when it is a period ("over the last 10 years", "a 10-year high").
 _NUMBER, _YEAR = r"\b(?:\d+|two|five|ten|thirty)", r"[ -]?(?:year|yr|y)\b"
@@ -146,6 +158,13 @@ _BY_MATURITY = {
     "2": "UST2Y", "two": "UST2Y", "5": "UST5Y", "five": "UST5Y",
     "10": "UST10Y", "ten": "UST10Y", "30": "USTBOND", "thirty": "USTBOND",
 }  # fmt: skip
+
+
+def _named_futures(question: str) -> tuple[list[str], list[str]]:
+    """The markets a question names: the keys of those in the data and the names of those that are not."""
+    listed = _OTHER_FUTURES.sub(" ", question)
+    markets = [key for pattern, key in _FUTURES if re.search(pattern, listed)] + _treasury_futures(listed)
+    return markets, list(dict.fromkeys(_OTHER_FUTURES.findall(question)))
 
 
 def _treasury_futures(question: str) -> list[str]:
@@ -401,8 +420,9 @@ class OfflineEngine:
         if run.context.get("symbol"):
             candidates.append(str(run.context["symbol"]))
         lowered = run.question.lower()
+        missing: list[str] = []
         if _POSITIONS.search(lowered):
-            markets = [key for pattern, key in _FUTURES if re.search(pattern, lowered)] + _treasury_futures(lowered)
+            markets, missing = _named_futures(lowered)
             candidates += [f"COT.{key}" for key in markets]
         candidates += re.findall(r"\b[A-Z][A-Z0-9]{1,9}(?:\.[A-Z]{1,5})?\b", question)
         candidates += re.findall(r"\b[A-Z][a-z]{2,}(?:\s[A-Z][a-z]{2,}){0,2}\b", question)
@@ -410,7 +430,8 @@ class OfflineEngine:
             if re.search(pattern, run.question.lower()):
                 candidates.append(symbol)
         found: dict[str, dict[str, Any]] = {}
-        unmatched: list[str] = []
+        unmatched = list(missing)
+        candidates = [c for c in candidates if not any(c.lower() in name for name in missing)]
         for candidate in list(dict.fromkeys(candidates))[:10]:
             if candidate.upper() in _STOP or candidate.split()[0].upper() in _STOP or len(found) >= 4:
                 continue
