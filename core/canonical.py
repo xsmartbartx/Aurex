@@ -160,6 +160,35 @@ class InsiderCoverageIn(_In):
     unreadable: int = 0
 
 
+class CompanyFilingIn(_In):
+    """One filing of a company, or about its shares, by the kinds of ``core.filings``."""
+
+    entity_key: str
+    accession: str = Field(min_length=1, max_length=30)
+    form: str = Field(min_length=1, max_length=24)
+    items: list[str] = Field(default_factory=list, max_length=30)  # events a current report (8-K) is about
+    filed_on: date
+    filed_at: datetime
+    report_date: date | None = None  # the day of the event, or the end of the period
+    url: str | None = Field(default=None, max_length=600, pattern=r"^https://")
+    # Who reports a stake on Schedule 13D or 13G. Empty in other forms, and in those from before they were data.
+    holder: str = Field(default="", max_length=200)
+    holder_key: str = Field(default="", max_length=40)
+    joint_holders: int = Field(default=0, ge=0)
+    share_class: str = Field(default="", max_length=120)
+    percent: Decimal | None = Field(default=None, ge=0, le=100)
+    shares: Decimal | None = Field(default=None, ge=0)
+    held_on: date | None = None
+
+
+class FilingCoverageIn(_In):
+    """The day from which on the filings of a company are complete after this run."""
+
+    entity_key: str
+    since: date
+    unreadable: int = 0
+
+
 class Batch(_In):
     """One connector result. Stored atomically: either every part passes validation or nothing is kept."""
 
@@ -172,6 +201,8 @@ class Batch(_In):
     events: list[EventIn] = Field(default_factory=list)
     insider_filings: list[InsiderFilingIn] = Field(default_factory=list)
     insider_coverage: list[InsiderCoverageIn] = Field(default_factory=list)
+    company_filings: list[CompanyFilingIn] = Field(default_factory=list)
+    filing_coverage: list[FilingCoverageIn] = Field(default_factory=list)
     # The batch names every event of its dataset from this time on: a stored one it leaves out was moved or called off.
     events_from: datetime | None = None
 

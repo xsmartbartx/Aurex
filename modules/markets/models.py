@@ -46,20 +46,22 @@ class WatchlistItem(IdMixin, CreatedMixin, TenantMixin, Base):
 
 
 class AlertRule(IdMixin, CreatedMixin, TenantMixin, Base):
-    """Watches the value of a series, the trades of insiders (``insider_purchase``, ``insider_sale``) or the calendar
-    (``event``).
+    """Watches the value of a series, the trades of insiders (``insider_purchase``, ``insider_sale``), the calendar
+    (``event``) or the filings of companies (``filing``).
 
     A rule about insiders has no series: it watches one company, or every tracked one when ``entity_id`` is empty.
     Its threshold is the least value in USD of the trades in one filing. A rule about the calendar names a topic, such
-    as ``us-cpi`` or ``major``; its threshold is the number of minutes before the event.
+    as ``us-cpi`` or ``major``; its threshold is the number of minutes before the event. A rule about filings has
+    a topic of ``core.filings``, and a company or none like the one about insiders.
     """
 
     __tablename__ = "alert_rules"
     __table_args__ = (
         CheckConstraint(
-            "(series_id IS NULL) = (condition IN ('insider_purchase', 'insider_sale', 'event'))", name="subject"
+            "(series_id IS NULL) = (condition IN ('insider_purchase', 'insider_sale', 'event', 'filing'))",
+            name="subject",
         ),
-        CheckConstraint("(topic IS NOT NULL) = (condition = 'event')", name="topic"),
+        CheckConstraint("(topic IS NOT NULL) = (condition IN ('event', 'filing'))", name="topic"),
     )
 
     user_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), index=True)
@@ -70,7 +72,7 @@ class AlertRule(IdMixin, CreatedMixin, TenantMixin, Base):
     instrument_id: Mapped[UUID | None] = mapped_column(ForeignKey("instruments.id", ondelete="CASCADE"))
     condition: Mapped[str] = mapped_column(
         String(20)
-    )  # above, below, crosses_above, crosses_below, change_pct_above, change_pct_below, insider_*, event
+    )  # above, below, crosses_above, crosses_below, change_pct_above, change_pct_below, insider_*, event, filing
     threshold: Mapped[Decimal] = mapped_column(Numeric(28, 10))
     planned: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())  # trades under a plan count
     topic: Mapped[str | None] = mapped_column(String(60))

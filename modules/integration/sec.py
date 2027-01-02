@@ -17,10 +17,12 @@ from pydantic import ValidationError as PydanticValidationError
 
 from core.canonical import (
     Batch,
+    CompanyFilingIn,
     DocumentIn,
     EntityIn,
     EventIn,
     FactIn,
+    FilingCoverageIn,
     InsiderCoverageIn,
     InsiderFilingIn,
     InsiderTransactionIn,
@@ -29,6 +31,7 @@ from core.canonical import (
 from core.concepts import CONCEPTS
 from core.config import get_settings
 from core.errors import AurexError, ProviderError, ValidationFailure
+from core.filings import STAKES, base, is_kept
 from core.types import InstrumentType
 from modules.integration.http import fetch
 from modules.integration.markup import parse_xml
@@ -115,6 +118,7 @@ class _Recent(Lenient):
     acceptanceDateTime: list[str] = []
     reportDate: list[str] = []
     items: list[str] = []
+    fileNumber: list[str] = []
 
 
 class _Filings(Lenient):
@@ -321,10 +325,113 @@ def _facts(cik: str, key: str) -> list[FactIn]:
     return facts
 
 
+# --- Kinds of filings and large owners -------------------------------------------------------------
+
+MAX_UNREADABLE = 3  # filings of one run; more of them means that the layout changed
+PERMANENT = {"provider_not_found", "provider_oversized"}  # a document that the next run would not get either
+
+
+def fetch_filings(config: dict[str, Any], since: date | None) -> Batch:
+    """What one company (``config['cik']``) filed in the last ``config['days']``, and who reports a large stake in it.
+
+    Only the forms of ``core.filings`` are kept. ``config['known_filings']`` are stored already and not read again.
+    """
+    cik, former = _registrants(config)
+    key = f"cik:{cik}"
+    start = datetime.now(UTC).date() - timedelta(days=int(config.get("days", 1095)))
+    known = set(config.get("known_filings") or ())
+    covered, unreadable, batch = start, 0, Batch()
+    for registrant in (cik, *former):
+        filings = _submissions(registrant).filings
+        recent = filings.recent
+        if filings.files and recent.filingDate:  # the oldest day listed can continue in the next file
+            covered = max(covered, date.fromisoformat(min(recent.filingDate)) + timedelta(days=1))
+
+        def at(column: list[str], i: int) -> str:
+            return column[i] if i < len(column) else ""
+
+        for i, accession in enumerate(recent.accessionNumber):
+            form, filed = recent.form[i], date.fromisoformat(recent.filingDate[i])
+            if not is_kept(form) or filed < start or accession in known:
+                continue
+            stake = base(form) in STAKES
+            if stake and not at(recent.fileNumber, i).startswith("005-"):
+                continue  # the company is the owner here, of shares in another one
+            known.add(accession)  # one filing can name both registrants
+            folder = f"https://www.sec.gov/Archives/edgar/data/{int(registrant)}/{accession.replace('-', '')}"
+            primary, report = recent.primaryDocument[i], at(recent.reportDate, i)
+            row: dict[str, Any] = {
+                "entity_key": key,
+                "accession": accession,
+                "form": form,
+                "items": [item for part in at(recent.items, i).split(",") if (item := part.strip())],
+                "filed_on": filed,
+                "filed_at": _when(at(recent.acceptanceDateTime, i), recent.filingDate[i]),
+                "report_date": date.fromisoformat(report) if report else None,
+                "url": f"{folder}/{primary}" if primary else f"{folder}/",
+            }
+            if stake and primary.endswith("primary_doc.xml"):  # data since December 2024, a page for readers before
+                try:
+                    raw = _get(f"{folder}/primary_doc.xml", max_bytes=5 * 1024 * 1024)
+                    batch.company_filings.append(CompanyFilingIn(**row, **_stake(parse_xml(raw, "Schedule 13"))))
+                    continue
+                except (AurexError, PydanticValidationError, ValueError, InvalidOperation) as exc:
+                    if isinstance(exc, ProviderError) and exc.code not in PERMANENT:
+                        raise  # EDGAR is busy or down: the next run reads the form again
+                    unreadable += 1  # listed without its holder
+                    log("datalab", "sec.stake_unreadable", Severity.WARN, accession=accession, error=type(exc).__name__)
+            batch.company_filings.append(CompanyFilingIn(**row))
+    if unreadable > MAX_UNREADABLE:
+        raise ValidationFailure("SEC Schedule 13D and 13G changed their layout", details={"unreadable": unreadable})
+    batch.filing_coverage.append(FilingCoverageIn(entity_key=key, since=covered, unreadable=unreadable))
+    return batch
+
+
+def _stake(root: Element) -> dict[str, Any]:
+    """The holder with the largest share in a Schedule 13D or 13G. Members of a group each report the same shares."""
+
+    def values(node: Element, *names: str) -> list[str]:
+        found = (" ".join((e.text or "").split()) for e in node.iter() if e.tag.rpartition("}")[2] in names)
+        return [value for value in found if value]
+
+    def first(node: Element, *names: str) -> str:
+        return next(iter(values(node, *names)), "")
+
+    def number(text: str) -> Decimal | None:
+        found = re.match(r"[\d,]*\.?\d+", text)  # some write a sentence after the figure
+        return Decimal(found[0].replace(",", "")) if found else None
+
+    persons = [
+        e
+        for e in root.iter()
+        if e.tag.rpartition("}")[2] in ("coverPageHeaderReportingPersonDetails", "reportingPersonInfo")
+    ]
+    reports = []
+    for person in persons:
+        percent = number(first(person, "classPercent", "percentOfClass"))
+        shares = first(person, "reportingPersonBeneficiallyOwnedAggregateNumberOfShares", "aggregateAmountOwned")
+        if percent is not None:
+            owner = first(person, "reportingPersonCIK")  # only Schedule 13D states it
+            reports.append((percent, number(shares), first(person, "reportingPersonName"), owner))
+    if not reports:
+        raise ValidationFailure("Schedule 13 without a holder")
+    percent, shares, holder, owner = max(reports, key=lambda report: report[0])
+    held = first(root, "eventDateRequiresFilingThisStatement", "dateOfEvent")
+    filer = next((first(e, "cik") for e in root.iter() if e.tag.rpartition("}")[2] == "filerCredentials"), "")
+    return {
+        "holder": holder[:200],
+        "holder_key": f"cik:{cik10(owner or filer)}" if owner or filer else "",
+        "joint_holders": len(reports) - 1,
+        "share_class": first(root, "securitiesClassTitle")[:120],
+        "percent": percent,
+        "shares": shares,
+        "held_on": datetime.strptime(held, "%m/%d/%Y").date() if held else None,  # noqa: DTZ007 - a date
+    }
+
+
 # --- Insider transactions (Form 4) ----------------------------------------------------------------
 
 INSIDER_FORMS = {"4", "4/A"}
-MAX_UNREADABLE = 3  # filings of one run; more of them means that the layout changed
 
 
 def fetch_insiders(config: dict[str, Any], since: date | None) -> Batch:

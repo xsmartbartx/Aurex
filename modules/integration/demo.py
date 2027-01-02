@@ -12,10 +12,12 @@ from typing import Any
 
 from core.canonical import (
     Batch,
+    CompanyFilingIn,
     DocumentIn,
     EntityIn,
     EventIn,
     FactIn,
+    FilingCoverageIn,
     InsiderCoverageIn,
     InsiderFilingIn,
     InsiderTransactionIn,
@@ -27,6 +29,7 @@ from core.types import InstrumentType, QualityStatus
 
 START = date(2019, 1, 2)
 INSIDERS_START = date(2025, 1, 1)
+FILINGS_START = date(2025, 1, 1)
 # fictional people: name, title (none for a member of the board)
 INSIDERS = [
     ("Marlow Avery", "Chief Executive Officer"),
@@ -133,6 +136,8 @@ def fetch(config: dict[str, Any], since: date | None) -> Batch:
         batch.facts.extend(_facts(key, symbol, revenue, margin, leverage, today))
         batch.insider_filings.extend(_insider_filings(key, symbol, closes))
         batch.insider_coverage.append(InsiderCoverageIn(entity_key=key, since=INSIDERS_START))
+        batch.company_filings.extend(_company_filings(key, symbol, today))
+        batch.filing_coverage.append(FilingCoverageIn(entity_key=key, since=FILINGS_START))
         batch.documents.extend(_reports(key, symbol, name, sector, revenue, margin, leverage, rate_beta, today))
     batch.instruments.append(
         InstrumentIn(
@@ -222,6 +227,56 @@ def _insider_filings(key: str, symbol: str, closes: dict[date, float]) -> list[I
             )
         )
     return filings
+
+
+def _company_filings(key: str, symbol: str, today: date) -> list[CompanyFilingIn]:
+    """Results and a report each quarter, a vote each spring, now and then another event, and two large owners."""
+    rng = random.Random(f"aurex-demo-filings-{symbol}")  # noqa: S311
+    events = (["5.02"], ["1.01"], ["8.01"], ["7.01"], ["2.03", "1.01"], ["2.06"], ["1.05"])
+    weights = (6, 4, 5, 4, 3, 1, 1)
+    stake = {"Harbor Lane Index Funds": rng.uniform(5.5, 9), "Tidewater Partners": rng.uniform(4.6, 7)}
+    found: list[CompanyFilingIn] = []
+
+    def add(day: date, form: str, items: list[str] | None = None, **stated: Any) -> None:
+        while day.weekday() > 4:
+            day += timedelta(days=1)
+        if FILINGS_START <= day <= today:
+            found.append(
+                CompanyFilingIn(
+                    entity_key=key,
+                    accession=f"DEMO-{symbol}-{day:%Y%m%d}-{(items or [form.replace(' ', '')])[0]}"[:30],
+                    form=form,
+                    items=items or [],
+                    filed_on=day,
+                    filed_at=datetime.combine(day, time(21, 5, tzinfo=UTC)),
+                    report_date=day,
+                    **stated,
+                )
+            )
+
+    for year in range(FILINGS_START.year, today.year + 1):
+        for month in (2, 4, 7, 10):  # every year draws the same number of times, so stored filings stay as they are
+            published = date(year, month, 18 + rng.randrange(0, 8))
+            add(published, "8-K", ["2.02", "9.01"])
+            add(published + timedelta(days=6), "10-K" if month == 2 else "10-Q")
+            other, position = rng.choices(events, weights)[0], rng.randrange(1, 50)
+            if rng.random() < 0.6:
+                add(date(year, month, 1) + timedelta(days=30 + position), "8-K", other)
+        add(date(year, 4, 8), "DEF 14A")
+        add(date(year, 5, 19), "8-K", ["5.07"])
+        for number, holder in enumerate(stake):
+            stake[holder] = max(0.0, stake[holder] + rng.uniform(-1.2, 1.2))
+            add(
+                date(year, 2 + 6 * number, 9 + number),
+                "SCHEDULE 13G" if year == FILINGS_START.year else "SCHEDULE 13G/A",
+                holder=holder,
+                holder_key=f"demo:{holder.split()[0].lower()}",
+                share_class="Common Stock",
+                percent=_dec(stake[holder], 2),
+                shares=Decimal(int(stake[holder] * 2_000_000)),
+                held_on=date(year, 1 + 6 * number, 31) - timedelta(days=31),
+            )
+    return found
 
 
 def _fiscal_years(today: date) -> list[int]:

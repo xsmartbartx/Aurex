@@ -19,12 +19,12 @@ from core.types import utcnow
 from modules.datalab.catalog import PER_COMPANY
 from modules.datalab.ingestion import RunResult, run_dataset
 from modules.datalab.models import Dataset, Entity, Series
-from modules.datalab.news import take_insider_news
+from modules.datalab.news import take_filing_news, take_insider_news
 from modules.graph import seed as graph_seed
 from modules.integration import sec
 from modules.intelligence import service as intelligence
 from modules.logging import Severity, log
-from modules.markets import reminders
+from modules.markets import filing_alerts, reminders
 from modules.markets import service as markets
 from pipelines import jobs
 from security import auth, nexora_plans
@@ -62,6 +62,8 @@ def _after_run(result: RunResult) -> dict[str, Any]:
     if result.status == "success":  # last, so a fault here cannot hold back the alerts and theses above
         with system_session() as session:
             fired += markets.evaluate_insider_alerts(session, take_insider_news(session))
+        with system_session() as session:
+            fired += filing_alerts.evaluate(session, take_filing_news(session))
     return {"status": result.status, "stored": result.stored, "error_code": result.error_code, "alerts_fired": fired}
 
 
@@ -86,6 +88,7 @@ def _ingest_one(code: str) -> Callable[[dict[str, Any]], dict[str, Any]]:
 
 ingest_company = _ingest_one("sec-companies")
 ingest_insiders = _ingest_one("sec-insiders")
+ingest_filings = _ingest_one("sec-filings")
 
 
 def answer(payload: dict[str, Any]) -> dict[str, Any]:
@@ -109,7 +112,16 @@ HANDLERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "ingest.dataset": ingest_dataset,
     "ingest.company": ingest_company,
     "ingest.insiders": ingest_insiders,
+    "ingest.filings": ingest_filings,
     "intelligence.answer": answer,
+}
+
+
+# When the last import of each kind for one company was.
+SYNCED_AT = {
+    "ingest.company": Entity.facts_synced_at,
+    "ingest.insiders": Entity.insiders_synced_at,
+    "ingest.filings": Entity.filings_synced_at,
 }
 
 
@@ -134,7 +146,7 @@ def schedule_due() -> int:
                     dataset.status_detail = "Set AUREX_SEC_USER_AGENT to a name and contact address."
                 continue
             if kind := PER_COMPANY.get(dataset.connector):
-                synced_at = Entity.facts_synced_at if kind == "ingest.company" else Entity.insiders_synced_at
+                synced_at = SYNCED_AT[kind]
                 tracked = set(
                     session.scalars(
                         select(Entity.cik).where(

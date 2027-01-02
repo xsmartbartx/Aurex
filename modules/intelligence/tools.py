@@ -11,11 +11,12 @@ from sqlalchemy.orm import Session
 
 from core import entitlements as ent
 from core.errors import AurexError, NotFound
+from core.filings import ITEMS, TOPICS
 from core.types import Scope, utcnow
 from modules.analysis.engine import AgentSpec, RunContext, Tool
 from modules.datalab import access
 from modules.datalab.schemas import EntityOut, InstrumentOut, Provenance
-from modules.intelligence import calendar_evidence, insider_evidence
+from modules.intelligence import calendar_evidence, calendar_terms, filing_evidence, insider_evidence
 from modules.processing import ENGINE_VERSION
 from modules.processing import fundamentals as fnd
 from modules.processing import series as calc
@@ -23,6 +24,7 @@ from modules.processing import series as calc
 RANGE_DAYS = {"1M": 31, "3M": 92, "6M": 183, "1Y": 366, "3Y": 1096, "5Y": 1827, "10Y": 3653}
 STRING = {"type": "string"}
 NULLABLE = {"type": ["string", "null"]}
+ASKED_ITEMS = ("1.03", "1.05", "2.06", "3.01", "4.01", "4.02", "5.01", "5.07")  # the numbers that need explaining
 RATIO_LABEL = {
     "revenue_growth": "Revenue growth",
     "gross_margin": "Gross margin",
@@ -56,6 +58,7 @@ AGENTS: dict[str, AgentSpec] = {
             "compare_companies",
             "correlation",
             "insider_trades",
+            "company_filings",
             "upcoming_events",
             "auction_results",
         ),
@@ -71,6 +74,7 @@ AGENTS: dict[str, AgentSpec] = {
             "search_documents",
             "recent_documents",
             "insider_trades",
+            "company_filings",
         ),
         "Point out differences between what a filing says and what the reported figures show.",
     ),
@@ -127,8 +131,15 @@ class Toolbox:
         # License enforcement point 3: data not cleared for this kind of model is never retrieved.
         self.channel: access.Channel = "model_external" if external else "model_local"
         self.extra = extra or {}
+        self.companies: list[UUID] | None = None  # those an answer rested on, when it is repeated
 
     # --- helpers ----------------------------------------------------------------------------------
+
+    def tracked_companies(self, limit: int) -> list[EntityOut]:
+        """The companies that a question about "all of them" means."""
+        if self.companies is None:
+            return access.find_entities(self.session, self.scope, tracked=True, limit=limit)
+        return access.entities(self.session, self.scope, self.companies)
 
     def resolve(self, name: str) -> tuple[InstrumentOut, EntityOut | None]:
         name = (name or "").strip()[:80]
@@ -380,8 +391,22 @@ class Toolbox:
         start = (self.as_of or utcnow()).date() - timedelta(days=RANGE_DAYS[code])
         return insider_evidence.collect(self, run, company, code, start)
 
-    def upcoming_events(self, run: RunContext, about: str | None = None, days: int = 92) -> dict[str, Any]:
-        return calendar_evidence.events(self, run, about, days)
+    def company_filings(
+        self,
+        run: RunContext,
+        company: str | None = None,
+        topic: str | None = None,
+        item: str | None = None,
+        range: str = "1Y",  # noqa: A002
+    ) -> dict[str, Any]:
+        code = range.upper() if range and range.upper() in RANGE_DAYS else "1Y"
+        start = (self.as_of or utcnow()).date() - timedelta(days=RANGE_DAYS[code])
+        item = item if item in ITEMS else None
+        topic = topic if topic in TOPICS and item is None else None
+        return filing_evidence.collect(self, run, company, topic, item, code, start)
+
+    def upcoming_events(self, run: RunContext, about: str | None = None, period: str = "3 months") -> dict[str, Any]:
+        return calendar_evidence.events(self, run, about, period)
 
     def auction_results(self, run: RunContext, security: str | None = None) -> dict[str, Any]:
         return calendar_evidence.results(self, run, security)
@@ -809,6 +834,24 @@ class Toolbox:
                 self.insider_trades,
             ),
             Tool(
+                "company_filings",
+                "What companies reported to the SEC and when: results, changes of directors and officers, deals, "
+                "financing, warning signs (auditor change, cyber incident, impairment, late report), votes, and the "
+                "owners of more than 5% with their share. Without a company, the latest of every tracked company.",
+                {
+                    "company": {**NULLABLE, "description": "Company, or null for every one"},
+                    "topic": {**NULLABLE, "enum": [*TOPICS, None], "description": "One topic, or null for all"},
+                    "item": {
+                        **NULLABLE,
+                        "enum": [*ITEMS, None],
+                        "description": "One event, by its item of Form 8-K, instead of a topic: "
+                        + ", ".join(f"{number} {ITEMS[number][1].lower()}" for number in ASKED_ITEMS),
+                    },
+                    "range": range_schema,
+                },
+                self.company_filings,
+            ),
+            Tool(
                 "upcoming_events",
                 "Dates ahead: interest rate decisions of the Fed and the ECB, releases of U.S. and euro area "
                 "statistics with the latest value they follow, and U.S. Treasury auctions. Times are in UTC.",
@@ -818,19 +861,23 @@ class Toolbox:
                         "description": "What to look for, such as 'Fed', 'U.S. CPI', 'euro area GDP' or '10-year "
                         "auction'; null for every major event",
                     },
-                    "days": {"type": "integer", "enum": [2, 7, 14, 31, 92, 365], "description": "How far ahead"},
+                    "period": {
+                        "type": "string",
+                        "enum": list(calendar_terms.PERIODS),
+                        "description": "When, in days of UTC; a number of days or months starts now",
+                    },
                 },
                 self.upcoming_events,
             ),
             Tool(
                 "auction_results",
-                "The last auctions of a U.S. Treasury security: rate, bid-to-cover ratio and who bought, each against "
-                "the average of the six auctions before.",
+                "The last auctions of a U.S. Treasury security: rate, bid-to-cover ratio and who bought, with the "
+                "bid-to-cover ratio and the share of indirect bidders against the average of the six auctions before.",
                 {
                     "security": {
                         **NULLABLE,
-                        "description": "Such as '10-year note', '13-week bill' or '5-year TIPS'; null for notes "
-                        "and bonds",
+                        "description": "Such as '10-year note', '13-week bill', '5-year TIPS' or 'TIPS'; null for "
+                        "notes and bonds",
                     }
                 },
                 self.auction_results,

@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from core import entitlements as ent
 from core.errors import AurexError, Conflict, NotFound, ValidationFailure
+from core.filings import TOPICS
 from core.types import InstrumentType, Role, Scope, utcnow
 from modules.datalab import access
 from modules.datalab.news import InsiderNews
@@ -30,6 +31,8 @@ INTERVALS = ("1D", "1W", "1M", "3M")
 CONDITIONS = ("above", "below", "crosses_above", "crosses_below", "change_pct_above", "change_pct_below")
 INSIDER_CONDITIONS = {"insider_purchase": insiders.PURCHASE, "insider_sale": insiders.SALE}
 EVENT_CONDITION = "event"
+FILING_CONDITION = "filing"
+ANY_FILING = "any"
 MIN_LEAD, MAX_LEAD = 5, 7 * 1440  # minutes before an event
 
 
@@ -423,8 +426,9 @@ def list_alerts(session: Session, scope: Scope) -> list[dict[str, Any]]:
         .where(AlertRule.tenant_id == scope.tenant_id, AlertRule.user_id == scope.user_id)
         .order_by(AlertRule.created_at.desc())
     ).all()
-    followed = any(rule.topic for rule in rows)
+    followed = any(rule.condition == EVENT_CONDITION for rule in rows)
     by_topic = {row["key"]: row for row in topics(session, scope)} if followed else {}
+    kinds = {ANY_FILING: "Any filing"} | TOPICS
     out = []
     for rule in rows:
         series = prov = company = None
@@ -440,11 +444,13 @@ def list_alerts(session: Session, scope: Scope) -> list[dict[str, Any]]:
             {
                 "id": rule.id,
                 "kind": _alert_kind(rule.condition),
-                "company": company,  # empty in a rule about insiders: every tracked company
+                "company": company,  # empty in a rule about insiders or filings: every tracked company
                 "planned": rule.planned,
-                "topic": by_topic.get(rule.topic, {"key": rule.topic, "name": rule.topic, "next": None})
-                if rule.topic
-                else None,
+                "topic": None
+                if rule.topic is None
+                else {"key": rule.topic, "name": kinds.get(rule.topic, rule.topic)}
+                if rule.condition == FILING_CONDITION
+                else by_topic.get(rule.topic, {"key": rule.topic, "name": rule.topic, "next": None}),
                 "series": series,
                 "provenance": prov,
                 "condition": rule.condition,
@@ -460,8 +466,8 @@ def list_alerts(session: Session, scope: Scope) -> list[dict[str, Any]]:
 
 
 def _alert_kind(condition: str) -> str:
-    if condition == EVENT_CONDITION:
-        return "event"
+    if condition in (EVENT_CONDITION, FILING_CONDITION):
+        return condition
     return "insider" if condition in INSIDER_CONDITIONS else "series"
 
 
@@ -591,6 +597,8 @@ def update_alert(
             _check_least(threshold)
         if rule.condition == EVENT_CONDITION:
             check_lead(threshold)
+            if threshold != rule.threshold:
+                rule.reminded = {}  # another notice is another reminder
         rule.threshold = threshold
     if note is not None:
         rule.note = note

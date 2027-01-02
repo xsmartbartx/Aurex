@@ -14,7 +14,8 @@ flowchart TD
     L --> E["Alerts, thesis monitor, graph refresh"]
 ```
 
-- Price alerts and theses compare the latest value of a series; insider alerts read the filings no alert has checked yet.
+- Price alerts and theses compare the latest value of a series; alerts on insiders and on company filings read
+  the filings no alert has checked yet.
 - A batch is atomic: either every part passes validation or the run stores nothing.
 - Quality rules never reject values; they set the status shown with them (`validated`, `suspect`, `demonstration`).
 - `known_at` records when a value became known. Where the provider does not state it, a conservative

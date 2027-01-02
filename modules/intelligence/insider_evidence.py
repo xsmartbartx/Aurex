@@ -31,7 +31,7 @@ def collect(box: "Toolbox", run: RunContext, company: str | None, code: str, sta
             run.ledger.gap(f"{symbol} has no issuer whose insiders report trades.")
         entities = [entity] if entity else []
     else:
-        tracked = access.find_entities(box.session, box.scope, tracked=True, limit=MAX_COMPANIES)
+        tracked = box.tracked_companies(MAX_COMPANIES)
         read = [e for e in tracked if e.insiders_since is not None]
         entities = [e for e in read if not e.meta.get("demonstration")] or read
 
@@ -56,6 +56,8 @@ def collect(box: "Toolbox", run: RunContext, company: str | None, code: str, sta
     items = {e.id: insiders.trades(_screened(run, lines.get(e.id, []))) for e in known}
     totals = {e.id: insiders.summary(items[e.id]) for e in known}
     recipe = {"tool": "insider_trades", "input": {"company": symbol, "range": code}}
+    if not company:
+        recipe["companies"] = [str(e.id) for e in entities]
     if company:
         chosen = known
     else:

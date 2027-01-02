@@ -96,9 +96,25 @@ Insider transactions (`GET /intelligence/insiders?days=&date=`, one company at `
   sellers and the latest trades of one company, or the tracked companies with the most. A company whose filings are
   not read, or whose data is not cleared for the engine in use, is reported as a gap, never as one without trades.
 
+Company filings by event (`GET /intelligence/filings?topic=&days=&date=`, one company at `/companies/{id}/filings`):
+- `core/filings.py` gives each form, and each item of a Form 8-K, a topic and a plain description. A Form 8-K has the
+  topics of its items. Forms that are not listed there, such as a bank's prospectuses of structured notes, are not
+  stored. AUREX does not read what the company says about the event.
+- A filing counts from the day it was filed. `covered_since` is the first day from which every filing was read: the SEC
+  lists about 1,000 recent filings of a company, which is ten years for most and one for a large bank.
+- Large owners come from Schedules 13D and 13G about the company (file number 005-). The forms carry the owner and the
+  stake as data since December 2024. An older form is listed without its owner, and an owner whose last form is older
+  is not in the table. An owner that falls below 5% says so once; later holdings are unknown.
+- Members of a group each report the same shares, so the largest stake in a form counts. Stakes of one owner in
+  several classes of shares are shown one by one and not compared with the report before.
+- `results.a_year_ago` is the day, last year, of the results published at this time of the year. It is a fact about last
+  year, not a forecast: companies announce the next day themselves, and that day is not in the data.
+- The Research and Earnings agents read the same filings (tool `company_filings`): about one topic or one item of Form
+  8-K, in one company or in every tracked one. A company whose filings are not read is reported as a gap.
+
 Questions about the calendar: the Research and Macro agents read the next events (tool `upcoming_events`) and the last
-auctions against the six before (tool `auction_results`). `modules/intelligence/calendar_terms.py` says which words name
-which event. A topic without an announced date is reported as a gap.
+auctions, with demand against the six before (tool `auction_results`). `modules/intelligence/calendar_terms.py` says
+which words name which event and when "next week" is. Each event without an announced date is reported as a gap.
 
 Alerts on insider trades (`POST /markets/alerts/insiders`; they share the list, the plan limit and the notifications
 of the other alerts, and Markets evaluates them after each import):
@@ -110,6 +126,10 @@ of the other alerts, and Markets evaluates them after each import):
 - A rule sees filings imported after it was set and filed in the last 14 days, so the first import of a company does
   not report a year of trades. A rule about every company leaves out the demonstration ones.
 - A trade without a price has no value to compare, so it answers only to a rule of any amount.
+
+Alerts on company filings (`POST /markets/alerts/filings`, `modules/markets/filing_alerts.py`) name a topic, or `any`, in
+one company or in every tracked one. Otherwise they follow the same rules: one notification per rule and company, each
+filing once per member, only filings of the last 14 days imported after the rule was set.
 
 ### Portfolio (`modules/portfolio`)
 Virtual portfolios and transactions (manual or CSV), average-cost accounting, valuation in a base currency

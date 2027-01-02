@@ -286,12 +286,12 @@ def reproduce(session: Session, scope: Scope, record_id: UUID) -> dict[str, Any]
         raise ValidationFailure("Only a complete answer can be reproduced")
     as_of = datetime.fromisoformat(record.data_versions["as_of"])
     external = bool((record.answer.get("generated_by") or {}).get("external_provider"))
-    tools = Toolbox(session, scope, external=external, as_of=as_of).build()
+    box = Toolbox(session, scope, external=external, as_of=as_of)
     context = RunContext(
         agent=AGENTS["research"],
         question="",
         context={},
-        tools=tools,
+        tools=box.build(),
         entitlements=scope.entitlements,
         limits=Limits(max_tool_calls=200),
         screen=None,
@@ -303,6 +303,8 @@ def reproduce(session: Session, scope: Scope, record_id: UUID) -> dict[str, Any]
         key = (recipe["tool"], repr(sorted(recipe["input"].items())))
         if key not in done:
             done.add(key)
+            companies = recipe.get("companies")  # a question about all of them means those tracked at that time
+            box.companies = [UUID(each) for each in companies] if companies else None
             context.call(recipe["tool"], dict(recipe["input"]))
     fresh = {e.label: e.value for e in context.ledger.all()}
     results = []

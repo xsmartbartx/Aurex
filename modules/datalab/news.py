@@ -9,8 +9,15 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from core.types import utcnow
-from modules.datalab.access import FOLLOWED_KINDS, event_topic, insider_columns, insider_line
-from modules.datalab.models import CalendarEvent, Dataset, Entity, InsiderFiling, InsiderTransaction
+from modules.datalab.access import (
+    FOLLOWED_KINDS,
+    company_filing,
+    company_filing_columns,
+    event_topic,
+    insider_columns,
+    insider_line,
+)
+from modules.datalab.models import CalendarEvent, CompanyFiling, Dataset, Entity, InsiderFiling, InsiderTransaction
 
 # The first import of a company brings a year of filings. Only these many days of them are news.
 NEWS_DAYS = 14
@@ -69,6 +76,43 @@ def take_insider_news(session: Session) -> list[InsiderNews]:
             )
         )
     return news
+
+
+@dataclass(frozen=True)
+class FilingNews:
+    """New filings of one company, the latest first."""
+
+    entity_id: UUID
+    company: str
+    demonstration: bool
+    arrived: dict[str, datetime]  # accession number -> when it was imported
+    filings: list[dict[str, Any]]
+
+
+def take_filing_news(session: Session) -> list[FilingNews]:
+    """Company filings imported since the last call, each handed out once, as for insiders."""
+    taken = session.execute(
+        update(CompanyFiling)
+        .where(CompanyFiling.alerts_checked_at.is_(None))
+        .values(alerts_checked_at=func.now())
+        .returning(CompanyFiling.entity_id, CompanyFiling.ingested_at, *company_filing_columns())
+    ).all()
+    oldest = utcnow().date() - timedelta(days=NEWS_DAYS)
+    found: dict[UUID, list[tuple[datetime, dict[str, Any]]]] = {}
+    for entity_id, ingested_at, *values in taken:
+        filing = company_filing(values)
+        if filing["filed_on"] >= oldest:
+            found.setdefault(entity_id, []).append((ingested_at, filing))
+    return [
+        FilingNews(
+            entity_id=entity.id,
+            company=entity.ticker or entity.name,
+            demonstration=bool(entity.meta.get("demonstration")),
+            arrived={filing["accession"]: at for at, filing in found[entity.id]},
+            filings=sorted((f for _, f in found[entity.id]), key=lambda f: f["filed_at"], reverse=True),
+        )
+        for entity in session.scalars(select(Entity).where(Entity.id.in_(found)).order_by(Entity.name))
+    ]
 
 
 @dataclass(frozen=True)

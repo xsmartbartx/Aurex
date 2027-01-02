@@ -15,7 +15,7 @@ from modules.datalab.models import Dataset, LicenseRecord
 CATALOG_OWNED = ("series", "areas", "indicators", "tenors", "spreads", "contracts", "successors", "releases")
 
 # Connectors that import one company at a time, and the job that does it.
-PER_COMPANY = {"sec_company": "ingest.company", "sec_insiders": "ingest.insiders"}
+PER_COMPANY = {"sec_company": "ingest.company", "sec_insiders": "ingest.insiders", "sec_filings": "ingest.filings"}
 
 # A company that reorganized under a new holding company files under a new number. Both are one company here, with
 # the history of the former registrant. Add a pair only after reading the Form 8-K12B.
@@ -773,6 +773,19 @@ DATASETS: list[dict[str, Any]] = [
         "config": {"days": 365, "max_new": 200, "successors": SUCCESSORS},
         "description": "Trades in a company's shares reported by its directors, officers and large owners on Form 4, "
         "for tracked companies, per company. Derivatives are not included.",
+    },
+    {
+        "code": "sec-filings",
+        "name": "SEC EDGAR filings by event",
+        "provider": "U.S. Securities and Exchange Commission",
+        "connector": "sec_filings",
+        "license": "sec-edgar",
+        "freshness_class": "delayed",
+        "interval_minutes": 360,
+        "stale_after_minutes": 4320,
+        "config": {"days": 1095, "successors": SUCCESSORS},
+        "description": "What tracked companies report to the SEC, by event: results, changes of directors, deals, "
+        "warning signs and large owners. Per company, three years back where the SEC's current list reaches so far.",
     },
 ]
 

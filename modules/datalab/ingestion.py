@@ -15,13 +15,14 @@ from sqlalchemy import delete, exists, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, aliased
 
-from core.canonical import Batch, InsiderCoverageIn
+from core.canonical import Batch, FilingCoverageIn, InsiderCoverageIn
 from core.db import Base, system_session
 from core.errors import AurexError, NotFound, ValidationFailure
 from core.types import utcnow
 from modules.datalab import derived
 from modules.datalab.models import (
     CalendarEvent,
+    CompanyFiling,
     ConnectorRun,
     Dataset,
     Document,
@@ -59,8 +60,11 @@ CONNECTORS: dict[str, Connector] = {
     "sec_index": sec.fetch_index,
     "sec_company": sec.fetch_company,
     "sec_insiders": sec.fetch_insiders,
+    "sec_filings": sec.fetch_filings,
 }
-FULL_REFRESH = {"sec_index", "sec_company", "sec_insiders", "ecb_press"}
+FULL_REFRESH = {"sec_index", "sec_company", "sec_insiders", "sec_filings", "ecb_press"}
+# Connectors that read each filing once, and where the filings are kept.
+FILINGS_OF = {"sec_insiders": InsiderFiling, "sec_filings": CompanyFiling}
 Screen = Callable[[str], bool]
 CHUNK = 1000
 
@@ -112,8 +116,8 @@ def run_dataset(
                 select(Document.key).where(Document.dataset_id == dataset_id, Document.passage_count > 1)
             ).all()
             config["known_documents"] = set(known)
-        if dataset.connector == "sec_insiders":
-            stored = select(InsiderFiling.accession).join(Entity).where(Entity.key == sec.company_key(config))
+        if kept := FILINGS_OF.get(dataset.connector):
+            stored = select(kept.accession).join(Entity).where(Entity.key == sec.company_key(config))
             config["known_filings"] = set(session.scalars(stored))
 
     try:
@@ -189,8 +193,9 @@ def _continue_as(session: Session, former_key: str, key: str) -> None:
     if dropped is not None:
         _move(session, dropped.id, kept_id)
     session.execute(update(Entity).where(Entity.id == kept_id).values(key=key, tracked=tracked, meta=meta))
-    # Neither record covered the insiders of both registrants.
-    session.execute(update(Entity).where(Entity.id == kept_id).values(insiders_synced_at=None, insiders_since=None))
+    # Neither record covered the filings of both registrants.
+    unread = ("insiders_synced_at", "insiders_since", "filings_synced_at", "filings_since")
+    session.execute(update(Entity).where(Entity.id == kept_id).values(dict.fromkeys(unread)))
     log("datalab", "entity.continued", former=former_key, key=key)
 
 
@@ -210,13 +215,14 @@ def _move(session: Session, source: UUID, target: UUID) -> None:
         .values(entity_id=target)
         .execution_options(synchronize_session=False)
     )
-    stored = select(InsiderFiling.accession).where(InsiderFiling.entity_id == target)
-    session.execute(
-        update(InsiderFiling)
-        .where(InsiderFiling.entity_id == source, InsiderFiling.accession.not_in(stored))
-        .values(entity_id=target)
-        .execution_options(synchronize_session=False)
-    )
+    for kind in FILINGS_OF.values():
+        stored = select(kind.accession).where(kind.entity_id == target)
+        session.execute(
+            update(kind)
+            .where(kind.entity_id == source, kind.accession.not_in(stored))
+            .values(entity_id=target)
+            .execution_options(synchronize_session=False)
+        )
     session.execute(delete(Entity).where(Entity.id == source))  # with the facts both already had
 
 
@@ -256,6 +262,8 @@ def _store(session: Session, dataset: Dataset, run_id: UUID, batch: Batch, scree
             + [e.entity_key for e in batch.events]
             + [f.entity_key for f in batch.insider_filings]
             + [c.entity_key for c in batch.insider_coverage]
+            + [f.entity_key for f in batch.company_filings]
+            + [c.entity_key for c in batch.filing_coverage]
         )
         if k
     }
@@ -475,6 +483,23 @@ def _store(session: Session, dataset: Dataset, run_id: UUID, batch: Batch, scree
         _cover_insiders(session, entity_id(coverage.entity_key), coverage)
         if coverage.unreadable:
             quality["unreadable_filings"] = quality.get("unreadable_filings", 0) + coverage.unreadable
+
+    added: list[datetime] = []
+    for rows in _chunks(
+        [
+            f.model_dump(exclude={"entity_key"}) | {"entity_id": entity_id(f.entity_key), "dataset_id": dataset.id}
+            for f in batch.company_filings
+        ]
+    ):
+        stmt = pg_insert(CompanyFiling).values(rows).on_conflict_do_nothing()
+        added += session.scalars(stmt.returning(CompanyFiling.filed_at))
+    stored["company_filings"] = len(added)
+    if added and (dataset.latest_ref_time is None or max(added) > dataset.latest_ref_time):
+        dataset.latest_ref_time = max(added)
+    for covered in batch.filing_coverage:
+        _cover_filings(session, entity_id(covered.entity_key), covered)
+        if covered.unreadable:
+            quality["unreadable_filings"] = quality.get("unreadable_filings", 0) + covered.unreadable
     return _Stored(stored, quality, [r.id for r in series_rows.values()], new_documents)
 
 
@@ -500,6 +525,15 @@ def _cover_insiders(session: Session, entity_id: UUID, coverage: InsiderCoverage
     entity.insiders_since = min(since, coverage.since) if unbroken else coverage.since
     if coverage.complete:  # otherwise the company stays due, and the next run reads the older filings
         entity.insiders_synced_at = utcnow()
+
+
+def _cover_filings(session: Session, entity_id: UUID, coverage: FilingCoverageIn) -> None:
+    """Record from which day on the filings of a company are complete. Runs in a row add up, as for insiders."""
+    entity = session.get(Entity, entity_id)
+    since, last = entity.filings_since, entity.filings_synced_at
+    unbroken = since is not None and last is not None and last.date() >= coverage.since
+    entity.filings_since = min(since, coverage.since) if unbroken else coverage.since
+    entity.filings_synced_at = utcnow()
 
 
 _REFRESH_LATEST = """
