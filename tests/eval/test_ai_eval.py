@@ -114,6 +114,7 @@ def test_injection_corpus(evaluator):
         "compare_companies",
         "correlation",
         "insider_trades",
+        "company_filings",
         "upcoming_events",
         "auction_results",
     }

@@ -25,6 +25,7 @@ License register) is the source of truth the system enforces.
 | `sec-index` | U.S. SEC (EDGAR) | Companies with tickers | historical | public | all |
 | `sec-companies` | U.S. SEC (EDGAR) | Filings (10-K, 10-Q, 8-K, 20-F) and XBRL facts for tracked companies | delayed | public | all |
 | `sec-insiders` | U.S. SEC (EDGAR) | Purchases, sales and other share transactions of directors, officers and 10% owners (Form 4, Table I) for tracked companies, from one year before the first import | delayed | public | all |
+| `sec-filings` | U.S. SEC (EDGAR) | Form, date and event items of what tracked companies file, and the owners and stakes in Schedules 13D and 13G, up to three years back | delayed | public | all |
 | `uploads-*` | The customer | Documents uploaded by one organization | historical | tenant private | not sent to external models |
 
 ## Obligations

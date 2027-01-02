@@ -103,6 +103,7 @@ class EntityOut(Out):
     tracked: bool = False
     facts_synced_at: datetime | None = None
     insiders_since: date | None = None
+    filings_since: date | None = None
     meta: dict[str, Any] = {}
 
 

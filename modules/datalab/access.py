@@ -18,6 +18,7 @@ from core.errors import EntitlementDenied, LicenseDenied, NotFound, ValidationFa
 from core.types import InstrumentType, QualityStatus, Scope, utcnow
 from modules.datalab.models import (
     CalendarEvent,
+    CompanyFiling,
     ConnectorRun,
     Dataset,
     Document,
@@ -48,6 +49,7 @@ from modules.datalab.schemas import (
     SeriesData,
     SeriesOut,
 )
+from modules.processing import filings
 
 Channel = Literal["display", "api", "export", "model_external", "model_local"]
 _FLAG = {
@@ -615,6 +617,83 @@ def insider_lines(
     return grouped, list(sources.values())
 
 
+# --- Company filings ------------------------------------------------------------------------------
+
+_COMPANY_FILING = (
+    "accession",
+    "form",
+    "items",
+    "filed_on",
+    "filed_at",
+    "report_date",
+    "url",
+    "holder",
+    "holder_key",
+    "joint_holders",
+    "share_class",
+    "percent",
+    "shares",
+    "held_on",
+)
+
+
+def company_filing_columns() -> list[Any]:
+    return [getattr(CompanyFiling, n) for n in _COMPANY_FILING]
+
+
+def company_filing(values: Sequence[Any]) -> dict[str, Any]:
+    """One filing, with its topics and a line that says what it reports."""
+    row = dict(zip(_COMPANY_FILING, values, strict=True))
+    form, items = row["form"], row["items"]
+    row |= {name: float(row[name]) for name in ("percent", "shares") if row[name] is not None}
+    return row | {"topics": filings.topics(form, items), "what": filings.headline(form, items)}
+
+
+def company_filings(
+    session: Session,
+    scope: Scope,
+    entity_ids: Sequence[UUID],
+    *,
+    start: date,
+    as_of: date,
+    topic: str | None = None,
+    item: str | None = None,
+    imported_by: datetime | None = None,
+    channel: Channel | None = None,
+) -> tuple[dict[UUID, list[dict[str, Any]]], list[Provenance]]:
+    """What was filed about each company from ``start`` to ``as_of``, the latest first, with the sources. ``item`` is
+    one of Form 8-K. ``imported_by`` leaves out filings that AUREX read later, to repeat an earlier read."""
+    channel = channel or channel_for(scope)
+    catalog = allowed(session, scope, channel)
+    stmt = (
+        select(CompanyFiling.entity_id, CompanyFiling.dataset_id, *company_filing_columns())
+        .where(
+            CompanyFiling.entity_id.in_(entity_ids),
+            CompanyFiling.dataset_id.in_(catalog),
+            CompanyFiling.filed_on.between(start, as_of),
+        )
+        .order_by(CompanyFiling.filed_at.desc(), CompanyFiling.accession)
+    )
+    if topic not in (None, "other"):  # "other" also holds the items that core.filings does not know
+        stmt = stmt.where(
+            or_(CompanyFiling.form.in_(filings.forms_of(topic)), CompanyFiling.items.overlap(filings.items_of(topic)))
+        )
+    if item is not None:
+        stmt = stmt.where(CompanyFiling.items.contains([item]))
+    if imported_by is not None:
+        stmt = stmt.where(CompanyFiling.ingested_at <= imported_by)
+    grouped: dict[UUID, list[dict[str, Any]]] = {}
+    sources: dict[UUID, Provenance] = {}
+    for entity_id, dataset_id, *values in session.execute(stmt):
+        if dataset_id not in sources:
+            sources[dataset_id] = provenance(*catalog[dataset_id])
+            count_usage(session, scope, dataset_id, channel)
+        row = company_filing(values)
+        if topic is None or topic in row["topics"]:
+            grouped.setdefault(entity_id, []).append(row)
+    return grouped, list(sources.values())
+
+
 # --- Documents ------------------------------------------------------------------------------------
 
 
@@ -789,6 +868,9 @@ def list_datasets(session: Session, scope: Scope) -> list[DatasetOut]:
             ),
             "insider_filings": session.scalar(
                 select(func.count()).select_from(InsiderFiling).where(InsiderFiling.dataset_id == dataset.id)
+            ),
+            "company_filings": session.scalar(
+                select(func.count()).select_from(CompanyFiling).where(CompanyFiling.dataset_id == dataset.id)
             ),
             "events": session.scalar(
                 select(func.count())

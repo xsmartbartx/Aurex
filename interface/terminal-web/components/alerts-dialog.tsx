@@ -12,7 +12,7 @@ export const ALERT_SELECT = "h-8 min-w-0 rounded border border-line-strong bg-in
 
 type Rule = { id: string; kind: string; active: boolean; last_triggered_at: string | null };
 
-/** The member's alerts of one kind: on insiders or on the calendar. */
+/** The member's alerts of one kind: on insiders, on filings or on the calendar. */
 export function useAlerts<T extends Rule>(kind: T["kind"]) {
   const { can } = useSession();
   const allowed = can("markets.alerts");

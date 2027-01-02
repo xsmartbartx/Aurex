@@ -13,7 +13,7 @@ from core.db import system_session, tenant_session
 from core.errors import ValidationFailure
 from interface.api.deps import DbDep, ScopeDep
 from modules.datalab import access
-from modules.intelligence import comparison, insiders, service
+from modules.intelligence import comparison, filings, insiders, service
 from modules.intelligence.tools import AGENTS
 from modules.validation import Strict, clean_text
 from pipelines import jobs
@@ -24,6 +24,7 @@ TEXT_TYPES = {"text/plain", "text/markdown", "text/x-markdown", "application/oct
 
 
 InsiderDays = Annotated[int, Query(ge=1, le=insiders.MAX_DAYS)]
+FilingDays = Annotated[int, Query(ge=1, le=filings.DAYS_BACK)]
 
 
 class Ask(Strict):
@@ -221,6 +222,25 @@ def company_insiders(
     entity_id: UUID, scope: ScopeDep, db: DbDep, days: InsiderDays = 365, date: date_type | None = None
 ) -> dict[str, Any]:
     return insiders.company(db, scope, entity_id, days=days, on=date)
+
+
+@router.get("/filings")
+def filing_overview(
+    scope: ScopeDep, db: DbDep, days: FilingDays = 90, topic: str | None = None, date: date_type | None = None
+) -> dict[str, Any]:
+    return filings.overview(db, scope, days=days, topic=topic, on=date)
+
+
+@router.get("/companies/{entity_id}/filings")
+def company_filings(
+    entity_id: UUID,
+    scope: ScopeDep,
+    db: DbDep,
+    days: FilingDays = 365,
+    topic: str | None = None,
+    date: date_type | None = None,
+) -> dict[str, Any]:
+    return filings.company(db, scope, entity_id, days=days, topic=topic, on=date)
 
 
 @router.get("/companies/{entity_id}/fundamentals")

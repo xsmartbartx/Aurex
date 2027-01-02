@@ -361,6 +361,35 @@ export type InsiderMonth = { month: string; loaded: boolean; purchases: number |
 export type InsiderPerson = {
   owner_key: string; name: string; role: string; last_trade: string; purchases: InsiderSide; sales: InsiderSide;
 };
+export type FilingCompany = InsiderCompany;
+export type Filing = {
+  accession: string; form: string; items: string[]; filed_on: string; filed_at: string; report_date: string | null;
+  url: string | null; holder: string; percent: number | null; topics: string[]; what: string;
+  company?: Pick<FilingCompany, "id" | "name" | "ticker" | "demonstration">;
+};
+export type FilingTopic = { key: string; name: string };
+export type FilingRow = FilingCompany & {
+  filings: number; topics: Record<string, number>; last_filed: string | null;
+  results: { last: string | null; a_year_ago: string | null };
+};
+export type FilingOverview = {
+  date: string; since: string; days: number; topics: FilingTopic[]; companies: FilingRow[]; filings: Filing[];
+  filings_total: number; sources: Provenance[];
+};
+export type Owner = {
+  holder: string; share_class: string; joint_holders: number; percent: number; shares: number | null;
+  previous_percent: number | null; held_on: string | null; filed_on: string; form: string; url: string | null;
+  accession: string; below: boolean; classes: number;
+};
+export type FilingDetail = {
+  company: FilingCompany; date: string; since: string; days: number; topics: FilingTopic[]; counts: Record<string, number>;
+  filings: Filing[]; filings_total: number; owners: Owner[];
+  results: { last: string | null; a_year_ago: string | null; days: string[] }; sources: Provenance[];
+};
+export type FilingAlert = {
+  id: string; kind: "filing"; topic: FilingTopic; company: { id: string; name: string; ticker: string | null } | null;
+  active: boolean; last_triggered_at: string | null;
+};
 export type InsiderAlert = {
   id: string; kind: "insider"; condition: "insider_purchase" | "insider_sale"; threshold: number; planned: boolean;
   company: { id: string; name: string; ticker: string | null } | null; active: boolean; last_triggered_at: string | null;

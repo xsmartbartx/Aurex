@@ -25,7 +25,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -115,6 +115,8 @@ class Entity(IdMixin, CreatedMixin, Base):
     facts_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     insiders_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     insiders_since: Mapped[date | None] = mapped_column(Date)  # insider filings are complete from this day
+    filings_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    filings_since: Mapped[date | None] = mapped_column(Date)  # company filings are complete from this day
 
 
 class Instrument(IdMixin, CreatedMixin, Base):
@@ -310,6 +312,36 @@ class InsiderTransaction(Base):
     price: Mapped[Decimal | None] = mapped_column(Numeric(30, 6))
     shares_after: Mapped[Decimal | None] = mapped_column(Numeric(30, 6))
     direct: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class CompanyFiling(IdMixin, Base):
+    """A filing of a company with the SEC, or one about its shares by a large owner. The text is not stored here."""
+
+    __tablename__ = "company_filings"
+    __table_args__ = (
+        UniqueConstraint("entity_id", "accession"),
+        Index("ix_company_filings_entity_filed", "entity_id", "filed_on"),
+        Index("ix_company_filings_unchecked", "entity_id", postgresql_where=text("alerts_checked_at IS NULL")),
+    )
+
+    entity_id: Mapped[UUID] = mapped_column(ForeignKey("entities.id", ondelete="CASCADE"))
+    dataset_id: Mapped[UUID] = mapped_column(ForeignKey("datasets.id"))
+    accession: Mapped[str] = mapped_column(String(30))
+    form: Mapped[str] = mapped_column(String(24))
+    items: Mapped[list[str]] = mapped_column(ARRAY(String(8)), default=list)
+    filed_on: Mapped[date] = mapped_column(Date)
+    filed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    report_date: Mapped[date | None] = mapped_column(Date)
+    url: Mapped[str | None] = mapped_column(String(600))
+    holder: Mapped[str] = mapped_column(String(200), default="")
+    holder_key: Mapped[str] = mapped_column(String(40), default="")
+    joint_holders: Mapped[int] = mapped_column(Integer, default=0)
+    share_class: Mapped[str] = mapped_column(String(120), default="")
+    percent: Mapped[Decimal | None] = mapped_column(Numeric(7, 4))
+    shares: Mapped[Decimal | None] = mapped_column(Numeric(30, 6))
+    held_on: Mapped[date | None] = mapped_column(Date)
+    ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    alerts_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # empty: not looked at yet
 
 
 class DatasetUsage(Base):

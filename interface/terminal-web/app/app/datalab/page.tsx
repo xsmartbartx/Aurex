@@ -135,6 +135,7 @@ function Datasets() {
                   <td className="num pr-4 text-right text-dim">
                     {[["series", dataset.counts.series], ["instruments", dataset.counts.instruments],
                       ["documents", dataset.counts.documents], ["insider filings", dataset.counts.insider_filings],
+                      ["company filings", dataset.counts.company_filings],
                       ["events", dataset.counts.events]].filter(([, n]) => Number(n) > 0)
                       .map(([k, n]) => `${Number(n).toLocaleString("en-US")} ${k}`).join(" · ") || "—"}
                   </td>
@@ -142,7 +143,7 @@ function Datasets() {
                     <td className="pr-3">
                       {!dataset.private && (
                         <div className="flex justify-end gap-1">
-                          {!["sec_company", "sec_insiders"].includes(dataset.connector) && (
+                          {!["sec_company", "sec_insiders", "sec_filings"].includes(dataset.connector) && (
                             <Button size="sm" onClick={() => act(() => api.post(`/datalab/datasets/${dataset.code}/run`), "Run queued")}>
                               Run now
                             </Button>

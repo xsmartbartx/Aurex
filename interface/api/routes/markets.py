@@ -17,7 +17,7 @@ from core.errors import ValidationFailure
 from interface.api.deps import DbDep, ScopeDep
 from modules.datalab import access
 from modules.logging import record_audit
-from modules.markets import calendar, positioning, reminders, service
+from modules.markets import calendar, filing_alerts, positioning, reminders, service
 from modules.markets.topics import topics
 from modules.validation import Strict, clean_text
 
@@ -346,6 +346,12 @@ class EventAlertCreate(Strict):
     note: str = Field(default="", max_length=200)
 
 
+class FilingAlertCreate(Strict):
+    topic: str = Field(min_length=1, max_length=20)  # a topic of GET /intelligence/filings, or "any"
+    company: UUID | None = None  # empty: every tracked company
+    note: str = Field(default="", max_length=200)
+
+
 class AlertUpdate(Strict):
     active: bool | None = None
     threshold: Decimal | None = None
@@ -392,6 +398,11 @@ def create_insider_alert(body: InsiderAlertCreate, scope: ScopeDep, db: DbDep) -
 @router.post("/alerts/events", status_code=201)
 def create_event_alert(body: EventAlertCreate, scope: ScopeDep, db: DbDep) -> dict:
     return {"id": reminders.create_reminder(db, scope, **body.model_dump())}
+
+
+@router.post("/alerts/filings", status_code=201)
+def create_filing_alert(body: FilingAlertCreate, scope: ScopeDep, db: DbDep) -> dict:
+    return {"id": filing_alerts.create(db, scope, topic=body.topic, entity_id=body.company, note=body.note)}
 
 
 @router.patch("/alerts/{rule_id}")
