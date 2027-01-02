@@ -12,13 +12,16 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from core.canonical import Batch, InstrumentIn, ObservationIn, SeriesIn
-from core.errors import ValidationFailure
-from core.types import InstrumentType
+from core.errors import ProviderError, ValidationFailure
+from core.types import InstrumentType, utcnow
 from modules.integration.http import fetch
 
 BASE = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv"
 # Rates are published after the close, by 6:00 p.m. Eastern time: 23:00 UTC in winter, 22:00 in summer.
 PUBLICATION_TIME = time(23, 0, tzinfo=UTC)
+# The file of a year appears with the rates of its first business day, which is 4 January at the latest. Until two days
+# later its absence is not a fault.
+YEAR_FILE_DUE = 6
 
 
 def _csv(year: str) -> list[dict[str, str]]:
@@ -69,9 +72,16 @@ def fetch_yields(config: dict[str, Any], since: date | None) -> Batch:
     loaded = config.get("loaded_series")
     if loaded is not None and not {f"UST:PAR:{t}" for t in tenors.values()} <= loaded:
         since = None  # a maturity added later loads its full history
-    years = ["all"] if since is None else [str(y) for y in range(since.year, datetime.now(UTC).year + 1)]
+    today = utcnow().date()
+    years = ["all"] if since is None else [str(y) for y in range(since.year, today.year + 1)]
     for year in years:
-        rows = _csv(year)
+        try:
+            rows = _csv(year)
+        except ProviderError as exc:
+            new = year == str(today.year) and year != years[0] and today <= date(today.year, 1, YEAR_FILE_DUE)
+            if new and exc.code == "provider_not_found":
+                continue
+            raise
         if rows and not set(tenors) & set(rows[0]):
             raise ValidationFailure("Treasury data has none of the configured maturities")
         for row in rows:

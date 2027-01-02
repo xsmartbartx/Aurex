@@ -1,15 +1,17 @@
 """U.S. Treasury yield curve connector with recorded responses: columns by name, publication time, revisions."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
 from sqlalchemy import select
 
 from core.db import system_session
+from core.errors import ProviderError
 from modules.datalab import access
 from modules.datalab.ingestion import run_dataset
 from modules.datalab.models import Instrument, Series
+from modules.integration import treasury
 
 # Columns are read by name: this sample has an unconfigured 4-month column, in the middle.
 RECORDED = (
@@ -94,6 +96,32 @@ def test_a_maturity_without_data_is_read_from_the_start(transport):
     transport(serve(WITHOUT_20Y, seen))
     run_dataset("us-treasury-yields")
     assert [r.url.path.rsplit("/", 2)[-2] for r in seen] == ["all"]  # the 20-year has no data yet
+
+
+def test_the_file_of_a_new_year_may_be_late_by_a_few_days(transport, monkeypatch):
+    """It appears with the rates of the first business day. Until then the last days of the old year still load."""
+    published = {"2026"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        year = request.url.path.rsplit("/", 2)[-2]
+        return httpx.Response(200, text='Date,"10 Yr"\n12/31/2026,5.21\n') if year in published else httpx.Response(404)
+
+    def read(today: date, since: date) -> list[date]:
+        monkeypatch.setattr(treasury, "utcnow", lambda: datetime.combine(today, datetime.min.time(), UTC))
+        batch = treasury.fetch_yields({"tenors": {"10 Yr": "10Y"}}, since)
+        return [o.ref_time.date() for o in batch.observations]
+
+    transport(handler)
+    for today in (date(2027, 1, 1), date(2027, 1, 6)):
+        assert read(today, date(2026, 12, 17)) == [date(2026, 12, 31)]
+    for today, since in (
+        (date(2027, 1, 7), date(2026, 12, 17)),  # too long for a holiday
+        (date(2027, 1, 2), date(2025, 12, 30)),  # a year that is over
+        (date(2027, 1, 5), date(2027, 1, 1)),  # nothing else was read
+    ):
+        with pytest.raises(ProviderError) as refused:
+            read(today, since)
+        assert refused.value.code == "provider_not_found"
 
 
 def test_unexpected_responses_fail_the_run(transport):
