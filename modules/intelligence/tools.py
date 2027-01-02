@@ -15,7 +15,7 @@ from core.types import Scope, utcnow
 from modules.analysis.engine import AgentSpec, RunContext, Tool
 from modules.datalab import access
 from modules.datalab.schemas import EntityOut, InstrumentOut, Provenance
-from modules.intelligence import calendar_evidence, insider_evidence
+from modules.intelligence import calendar_evidence, calendar_terms, insider_evidence
 from modules.processing import ENGINE_VERSION
 from modules.processing import fundamentals as fnd
 from modules.processing import series as calc
@@ -380,8 +380,8 @@ class Toolbox:
         start = (self.as_of or utcnow()).date() - timedelta(days=RANGE_DAYS[code])
         return insider_evidence.collect(self, run, company, code, start)
 
-    def upcoming_events(self, run: RunContext, about: str | None = None, days: int = 92) -> dict[str, Any]:
-        return calendar_evidence.events(self, run, about, days)
+    def upcoming_events(self, run: RunContext, about: str | None = None, period: str = "3 months") -> dict[str, Any]:
+        return calendar_evidence.events(self, run, about, period)
 
     def auction_results(self, run: RunContext, security: str | None = None) -> dict[str, Any]:
         return calendar_evidence.results(self, run, security)
@@ -818,19 +818,23 @@ class Toolbox:
                         "description": "What to look for, such as 'Fed', 'U.S. CPI', 'euro area GDP' or '10-year "
                         "auction'; null for every major event",
                     },
-                    "days": {"type": "integer", "enum": [2, 7, 14, 31, 92, 365], "description": "How far ahead"},
+                    "period": {
+                        "type": "string",
+                        "enum": list(calendar_terms.PERIODS),
+                        "description": "When, in days of UTC; a number of days or months starts now",
+                    },
                 },
                 self.upcoming_events,
             ),
             Tool(
                 "auction_results",
-                "The last auctions of a U.S. Treasury security: rate, bid-to-cover ratio and who bought, each against "
-                "the average of the six auctions before.",
+                "The last auctions of a U.S. Treasury security: rate, bid-to-cover ratio and who bought, with the "
+                "bid-to-cover ratio and the share of indirect bidders against the average of the six auctions before.",
                 {
                     "security": {
                         **NULLABLE,
-                        "description": "Such as '10-year note', '13-week bill' or '5-year TIPS'; null for notes "
-                        "and bonds",
+                        "description": "Such as '10-year note', '13-week bill', '5-year TIPS' or 'TIPS'; null for "
+                        "notes and bonds",
                     }
                 },
                 self.auction_results,

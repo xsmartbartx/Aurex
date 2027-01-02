@@ -2,9 +2,10 @@
 
 import re
 from collections import Counter
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from core.errors import ValidationFailure
 from core.types import utcnow
 from modules.analysis.engine import RunContext
 from modules.datalab import access
@@ -19,7 +20,6 @@ if TYPE_CHECKING:
 EACH = 3  # dates of one topic that a question names
 LISTED = 12
 AUCTIONS = 3  # results of one security
-MAX_DAYS = 366
 RATE = {"yield": "high yield", "discount": "high discount rate", "margin": "high margin over the index"}
 YEARLY = "bls-calendar"
 
@@ -33,17 +33,17 @@ def _digits(*texts: str | None) -> list[float]:
     return [float(n) for text in texts for n in re.findall(r"\d+(?:\.\d+)?", text or "")]
 
 
-def events(box: "Toolbox", run: RunContext, about: str | None, days: int) -> dict[str, Any]:
-    """The next events a text names or, without one, the major events of the next days."""
-    now, days = _now(box), max(1, min(int(days), MAX_DAYS))
+def events(box: "Toolbox", run: RunContext, about: str | None, period: str) -> dict[str, Any]:
+    """The next events a text names or, without one, the major events of a period."""
+    if period not in calendar_terms.PERIODS:
+        raise ValidationFailure("Unknown period", details={"allowed": list(calendar_terms.PERIODS)})
+    start, end, called = calendar_terms.span(period, _now(box))
     what = calendar_terms.named(about) if about else None
     sources = _sources(box, run)
     found = [
         e
-        for e in access.calendar(
-            box.session, box.scope, start=now, end=now + timedelta(days=days), kinds=access.FOLLOWED_KINDS, limit=2000
-        )
-        if e.dataset in sources and _wanted(e, what)
+        for e in access.calendar(box.session, box.scope, start=start, end=end, kinds=access.FOLLOWED_KINDS, limit=2000)
+        if e.dataset in sources and e.scheduled_at < end and _wanted(e, what)
     ]
     chosen, seen = [], Counter()
     for event in found:
@@ -54,22 +54,34 @@ def events(box: "Toolbox", run: RunContext, about: str | None, days: int) -> dic
     shown = [item for e in chosen[:LISTED] if (item := _event(box, run, e, sources[e.dataset], valued))]
     if what is not None and not (what.topics or what.auctions):
         run.ledger.gap(f"The calendar has no event called '{(about or '')[:60]}'.")
-    elif not shown:
-        names = "such event" if what else "major event"
-        run.ledger.gap(f"The publishers have announced no {names} for the next {days} days.")
+    elif what is None and not found:
+        run.ledger.gap(f"The publishers have announced no major event for {called}.")
+    for name in _unannounced(what, seen) if what else []:
+        run.ledger.gap(f"The publishers have announced no date for '{name}' for {called}.")
     if len(chosen) > LISTED:
         run.ledger.gap(
             f"Only the first {LISTED} of {len(chosen)} events are listed. The Calendar page has all of them."
         )
     if any(e.dataset == YEARLY for e in chosen):
         run.ledger.gap("Dates of U.S. labor statistics follow the yearly schedule; later changes are not in it.")
-    return {"from": now.date().isoformat(), "days": days, "events": shown}
+    return {"from": start.isoformat(), "to": end.isoformat(), "events": shown}
+
+
+def _unannounced(what: calendar_terms.Named, seen: Counter[str]) -> list[str]:
+    """What a text names and the calendar has no date for, in the words of the text."""
+    names = [name for name, topics in what.asked if not any(seen[topic] for topic in topics)]
+    auctions = any(topic and topic.partition("-")[0] in calendar_terms.GROUPS for topic in seen)
+    if what.auctions and not what.securities and not auctions:
+        names.append("Treasury auctions")
+    return names
 
 
 def _wanted(event: EventOut, what: calendar_terms.Named | None) -> bool:
     if what is None:
         return bool(event.meta.get("major"))
     if what.auctions and not what.securities and event.kind == "auction":
+        if what.groups:
+            return (event.topic or "").partition("-")[0] in what.groups
         return bool(event.meta.get("major"))
     return event.topic in what.topics
 
@@ -161,7 +173,8 @@ def results(box: "Toolbox", run: RunContext, security: str | None) -> dict[str, 
             if row["security"] in what.securities and seen[row["security"]] <= AUCTIONS:
                 chosen.append(row)
     else:
-        chosen = [row for row in rows if row["group"] in ("note", "bond")][: 2 * AUCTIONS]
+        groups = (what.groups if what else ()) or ("note", "bond")
+        chosen = [row for row in rows if row["group"] in groups][: 2 * AUCTIONS]
     if not chosen:
         run.ledger.gap("No auction of this security is in the data.")
     recipe = {"tool": "auction_results", "input": {"security": security}}

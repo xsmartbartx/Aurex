@@ -97,8 +97,8 @@ Insider transactions (`GET /intelligence/insiders?days=&date=`, one company at `
   not read, or whose data is not cleared for the engine in use, is reported as a gap, never as one without trades.
 
 Questions about the calendar: the Research and Macro agents read the next events (tool `upcoming_events`) and the last
-auctions against the six before (tool `auction_results`). `modules/intelligence/calendar_terms.py` says which words name
-which event. A topic without an announced date is reported as a gap.
+auctions, with demand against the six before (tool `auction_results`). `modules/intelligence/calendar_terms.py` says
+which words name which event and when "next week" is. Each event without an announced date is reported as a gap.
 
 Alerts on insider trades (`POST /markets/alerts/insiders`; they share the list, the plan limit and the notifications
 of the other alerts, and Markets evaluates them after each import):

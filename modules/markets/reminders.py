@@ -1,6 +1,7 @@
 """Reminders before events of the calendar: a rule names a topic and how many minutes ahead to tell its owner.
 
-A rule remembers the events it has told about together with their time. An event that moves is told again.
+A rule remembers the events it has told about together with their time. An event that moves is told again, also when
+its new time is beyond the notice and comes near only later.
 """
 
 from collections.abc import Sequence
@@ -22,6 +23,7 @@ from modules.markets.service import EVENT_CONDITION, _add_alert, _may_add_alert,
 from modules.markets.topics import BROAD, follows, topics
 
 SHOWN = 4  # events named in one notification
+REMEMBERED = timedelta(days=120)  # after the time it told: an event that is put off for longer counts as a new one
 
 
 def _zone(name: str) -> ZoneInfo | None:
@@ -84,8 +86,9 @@ def remind(session: Session, now: datetime | None = None) -> int:
         ]
         before, marks = rule.reminded, {str(e.id): e.at.astimezone(UTC).isoformat() for e in due}
         new = [e for e in due if before.get(str(e.id)) != marks[str(e.id)]]
-        if marks != before:
-            rule.reminded = marks
+        recent = {key: at for key, at in before.items() if datetime.fromisoformat(at) > now - REMEMBERED}
+        if (kept := recent | marks) != before:
+            rule.reminded = kept
         if not new:
             continue
         rule.last_triggered_at = now

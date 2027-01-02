@@ -1,10 +1,10 @@
 """Questions about the calendar: which events a text names, and answers that rest on stored dates and results."""
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from modules.intelligence.calendar_terms import named, read
+from modules.intelligence.calendar_terms import PERIODS, named, read, span
 from modules.intelligence.offline import _level, _span
 from tests.test_intelligence import ask
 from tests.test_reminders import _fresh, cpi, fed, put  # noqa: F401 - the fixture empties the calendars
@@ -53,13 +53,31 @@ def test_other_questions_are_left_alone(question):
     assert not read(question).asked
 
 
-def test_how_far_ahead():
-    saturday, monday = date(2027, 1, 2), date(2027, 1, 4)
-    assert read("What is coming up next week?", saturday).days == 8  # until Sunday the 10th
-    assert read("What is coming up next week?", monday).days == 13
-    assert read("What is coming up this week?").days == 7
-    assert read("Which releases are due tomorrow?").days == 2
-    assert read("When is the next Fed decision?").days == 365
+@pytest.mark.parametrize(
+    ("question", "start", "end"),
+    [
+        ("Which economic releases are due today?", "2027-01-06 15:00", "2027-01-07 00:00"),
+        ("Which economic releases are due tomorrow?", "2027-01-07 00:00", "2027-01-08 00:00"),
+        ("What is coming up this week?", "2027-01-06 15:00", "2027-01-11 00:00"),
+        ("What is coming up next week?", "2027-01-11 00:00", "2027-01-18 00:00"),
+        ("Which events are on the calendar this month?", "2027-01-06 15:00", "2027-02-01 00:00"),
+        ("Which events are on the calendar next month?", "2027-02-01 00:00", "2027-03-01 00:00"),
+        ("What is coming up in the coming week?", "2027-01-06 15:00", "2027-01-13 15:00"),
+        ("What is coming up?", "2027-01-06 15:00", "2027-01-20 15:00"),
+        ("When is the next Fed decision?", "2027-01-06 15:00", "2028-01-06 15:00"),
+    ],
+)
+def test_which_days_a_question_means(question, start, end):
+    wednesday = datetime(2027, 1, 6, 15, tzinfo=UTC)
+    got = span(read(question).period, wednesday)
+    assert [f"{at:%Y-%m-%d %H:%M}" for at in got[:2]] == [start, end]
+
+
+def test_this_week_at_a_weekend_is_also_the_one_about_to_start():
+    saturday = datetime(2027, 1, 2, 12, tzinfo=UTC)
+    assert span("this week", saturday)[1] == datetime(2027, 1, 11, tzinfo=UTC)
+    assert span("next week", saturday)[:2] == (datetime(2027, 1, 4, tzinfo=UTC), datetime(2027, 1, 11, tzinfo=UTC))
+    assert all(span(period, saturday)[0] < span(period, saturday)[1] for period in PERIODS)
 
 
 def test_rates_keep_their_quarter_points():
@@ -74,6 +92,8 @@ def test_rates_keep_their_quarter_points():
         ("Where are the 2-year and 10-year Treasury yields?", "1Y"),
         ("How did the 3-month bill rate change over six months, or 6 months?", "6M"),
         ("Show a 10-year history of EURUSD", "10Y"),
+        ("What is the 5-year rate of return for ORCA?", "5Y"),
+        ("What is the 5-year Treasury rate?", "1Y"),
         ("How did ORCA do over the last 3 years?", "3Y"),
         ("What happened over the last decade?", "10Y"),
     ],
@@ -90,6 +110,9 @@ def test_names_of_auctions():
     assert named("auctions of 2-year and 20-year debt").securities == ("note-2y", "bond-20y")
     assert named("Treasury auctions").securities == ()
     assert read("How did the last 10-year auction go?").results
+    assert named("the last 10-year auction over the last 5 years").securities == ("note-10y",)
+    assert named("How did the last TIPS auction go?").groups == ("tips",)
+    assert named("Treasury bill auctions").groups == ("bill",) and named("10-year note auctions").groups == ()
     mixed = named("the next Fed decision and the last 10-year auction, and EURUSD")
     assert mixed.topics == ("note-10y", "fomc") and "EURUSD" in mixed.rest
     both = read("How did the last 10-year auction go, and when is the next?")
@@ -138,7 +161,24 @@ def test_what_comes_this_week_and_what_is_not_announced(account):
     assert any("yearly schedule" in gap for gap in record["answer"]["gaps"])
     record = ask(account, "When is the next Beige Book?")
     assert section(record, "Coming up") == []
-    assert any("announced no such event" in gap for gap in record["answer"]["gaps"])
+    assert any("announced no date for 'Beige Book' for the next year" in gap for gap in record["answer"]["gaps"])
+
+
+def test_each_event_without_a_date_is_a_gap(account):
+    put("ecb-calendar", "ecb:a", "ECB interest rate decision", NOW + timedelta(days=9), kind="policy", region="EA")
+    record = ask(account, "When are the next Fed and ECB decisions, and the next 30-year bond auction?")
+    assert len(section(record, "Coming up")) == 1
+    missing = [gap for gap in record["answer"]["gaps"] if "announced no date" in gap]
+    assert [gap.split("'")[1] for gap in missing] == ["30-year bond auction", "Fed"]
+
+
+def test_tomorrow_is_one_day(account):
+    for days, name in ((0, "today"), (1, "tomorrow"), (2, "later")):
+        at = (datetime.now(UTC) + timedelta(days=days)).replace(hour=23, minute=59, second=0, microsecond=0)
+        put("bls-calendar", f"us-cpi:{name}", f"Release of {name}", at)
+    record = ask(account, "Which economic releases are due tomorrow?")
+    (only,) = section(record, "Coming up")
+    assert only.startswith("Release of tomorrow")
 
 
 def test_instructions_in_the_name_of_an_event_are_withheld(account):
@@ -161,6 +201,11 @@ def test_results_of_auctions(account):
             matures="2036-11-15", result=outcome)  # fmt: skip
     put("us-treasury-auctions", "NEXT:x", "10-Year Note auction", NOW + timedelta(days=8), kind="auction",
         security="note-10y", offering=None, usual_time=True)  # fmt: skip
+    put("us-treasury-auctions", "TIPS:x", "5-Year TIPS auction", NOW - timedelta(days=90), kind="auction",
+        security="tips-5y", group="tips", name="5-Year TIPS", cusip="TIPS", term="5-Year", reopening=False,
+        offering=24e9, matures="2031-10-15", result=outcome)  # fmt: skip
+    (text, *_) = section(ask(account, "How did the last TIPS auction go?"), "Treasury auctions")
+    assert "of the 5-Year TIPS at" in text
     record = ask(account, "How did the last 10-year Treasury auction go, and when is the next one?")
     day = f"{NOW - timedelta(days=30):%Y-%m-%d}"
     texts = section(record, "Treasury auctions")

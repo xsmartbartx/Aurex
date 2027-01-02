@@ -253,7 +253,8 @@ _MATURITY = re.compile(
     r"\b(?:\d+|two|three|five|seven|ten|twenty|thirty)[ -]?(?:year|yr|y|month)\b"
     r"(?=(?:[ ,]+(?:and|or|vs|versus|minus|to|the|u\.?s\.?|german|euro|area|government|sovereign|aaa|constant|maturity"
     r"|spot|par|real|breakeven|inflation|treasury|\d+[ -]?(?:year|yr|y|month)))*"
-    r"[ ,]+(?:yields?|rates?|spreads?|notes?|bonds?|bills?|bunds?|gilts?|tips|frns?|treasur(?:y|ies)|auctions?|spot))"
+    r"[ ,]+(?:yields?|rates?(?! of return)|spreads?|notes?|bonds?|bills?|bunds?|gilts?|tips|frns?|treasur(?:y|ies)"
+    r"|auctions?|spot))"
 )
 
 
@@ -351,9 +352,9 @@ class OfflineEngine:
         if on_calendar:
             about = question if dates.named.topics or dates.named.auctions else None
             if dates.ahead:
-                sections.append(("Coming up", self._events(call("upcoming_events", about=about, days=dates.days))))
+                sections.append(("Coming up", self._events(call("upcoming_events", about=about, period=dates.period))))
             if dates.results:
-                security = question if dates.named.securities else None
+                security = question if dates.named.securities or dates.named.groups else None
                 sections.append(("Treasury auctions", self._auctions(call("auction_results", security=security))))
         # The words that name events are not names of companies or indicators.
         subjects, unmatched = self._subjects(run, call, dates.named.rest if on_calendar else question)

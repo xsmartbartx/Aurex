@@ -99,8 +99,16 @@ def test_an_event_that_moves_is_told_again(account):
     assert [title for title, _ in told(account)] == [
         "In 50 minutes: U.S. consumer prices (CPI)",
         "New time, in 57 minutes: U.S. consumer prices (CPI)",
-        "In 1 hour: U.S. consumer prices (CPI)",
+        "New time, in 1 hour: U.S. consumer prices (CPI)",
     ]
+
+
+def test_another_notice_tells_again(account):
+    cpi(NOW + timedelta(minutes=100))
+    rule = follow(account, "us-cpi", 120)
+    assert tick() == 1 and tick(45) == 0
+    assert account.patch(f"/markets/alerts/{rule}", json={"threshold": 60}).status_code == 200
+    assert tick(46) == 1 and tick(47) == 0
 
 
 def test_the_wider_of_two_rules_tells_and_one_moment_is_one_message(account):

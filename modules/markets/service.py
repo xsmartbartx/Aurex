@@ -591,6 +591,8 @@ def update_alert(
             _check_least(threshold)
         if rule.condition == EVENT_CONDITION:
             check_lead(threshold)
+            if threshold != rule.threshold:
+                rule.reminded = {}  # another notice is another reminder
         rule.threshold = threshold
     if note is not None:
         rule.note = note

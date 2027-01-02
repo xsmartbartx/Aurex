@@ -5,9 +5,7 @@ The offline engine reads questions with it, and a model's tool call its ``about`
 
 import re
 from dataclasses import dataclass
-from datetime import date
-
-from core.types import utcnow
+from datetime import UTC, datetime, time, timedelta
 
 # What a text calls an event, and its topics in the United States and in the euro area. The first match takes the
 # words, so "Fed minutes" are not also a Fed decision.
@@ -58,6 +56,10 @@ _WORDS = {
 }  # fmt: skip
 _TERM = re.compile(rf"\b(\d{{1,2}}|{'|'.join(_WORDS)})[ -]?(year|yr|y|week|wk|w)s?\b", re.IGNORECASE)
 _YEARS = {2: "note", 3: "note", 5: "note", 7: "note", 10: "note", 20: "bond", 30: "bond"}
+# "The last 5 years" is how far to look back, "the last 5-year auction" a security.
+_LOOKBACK = re.compile(
+    rf"\b(?:last|past|previous) (?:\d{{1,2}}|{'|'.join(_WORDS)})[ -]?(?:years|yrs|months|weeks)\b", re.IGNORECASE
+)
 _AUCTION = re.compile(r"\bauction(?:s|ed)?\b", re.IGNORECASE)
 _LINKERS = re.compile(r"\btips\b|\binflation[ -](?:protected|linked|indexed)\b", re.IGNORECASE)
 _FLOATERS = re.compile(r"\bfrns?\b|\bfloating[ -]rate\b", re.IGNORECASE)
@@ -85,51 +87,104 @@ _NOISE = re.compile(
 )
 
 
+GROUPS = ("note", "bond", "bill", "tips", "frn", "cmb")
+
+
 @dataclass(frozen=True)
 class Named:
-    topics: tuple[str, ...]  # topics of the calendar, in the order of the text
+    asked: tuple[tuple[str, tuple[str, ...]], ...]  # what the text calls each event, and the topics that answer it
     auctions: bool  # Treasury auctions are named
+    groups: tuple[str, ...]  # kinds of securities named without a term, such as "tips"
     rest: str  # the text without the words that name events
 
     @property
+    def topics(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(topic for _, topics in self.asked for topic in topics))
+
+    @property
     def securities(self) -> tuple[str, ...]:
-        return tuple(t for t in self.topics if t.partition("-")[0] in ("note", "bond", "bill", "tips", "frn", "cmb"))
+        return tuple(topic for topic in self.topics if topic.partition("-")[0] in GROUPS)
 
 
 def named(text: str) -> Named:
     """The events a text names. A figure of both economies means both, unless the text names one of them."""
     american, european = bool(_UNITED_STATES.search(text)), bool(_EURO_AREA.search(text))
-    rest, topics = text, []
+    rest, groups = text, []
+    asked: list[tuple[str, tuple[str, ...]]] = []
     auctions = _AUCTION.search(text) is not None
     if auctions:
-        topics += _securities(text)
+        asked += [(f"{name} auction", (topic,)) for topic, name in _securities(text).items()]
+        groups = [] if asked else _kinds(text)
         for words in (_AUCTION, _LINKERS, _FLOATERS, _TERM):
             rest = words.sub(" ", rest)
     for pattern, us, ea in _TERMS:
-        rest, count = re.subn(rf"(?i)(?<![\w-])(?:{pattern})(?![\w-])", " ", rest)
-        if not count:
+        words = re.compile(rf"(?i)(?<![\w-])(?:{pattern})(?![\w-])")
+        found = words.search(rest)
+        if not found:
             continue
+        rest = words.sub(" ", rest)
         both = american == european or not (us and ea)
-        topics += [*(us if both or american else ()), *(ea if both or european else ())]
-    if topics or auctions:
+        if us and (both or american):
+            asked.append((f"{found[0]} (U.S.)" if ea else found[0], us))
+        if ea and (both or european):
+            asked.append((f"{found[0]} (euro area)" if us else found[0], ea))
+    if asked or auctions:
         rest = _EURO_AREA.sub(" ", _UNITED_STATES.sub(" ", _NOISE.sub(" ", rest)))
-    return Named(tuple(dict.fromkeys(topics)), auctions, rest)
+    return Named(tuple(asked), auctions, tuple(groups), rest)
 
 
-def _securities(text: str) -> list[str]:
-    found = []
+def _securities(text: str) -> dict[str, str]:
+    """The securities a text names with their term: {topic: name}."""
+    found = {}
     linked, floating = _LINKERS.search(text) is not None, _FLOATERS.search(text) is not None
-    for number, unit in _TERM.findall(text):
+    for number, unit in _TERM.findall(_LOOKBACK.sub(" ", text)):
         size = int(number) if number.isdigit() else _WORDS[number.lower()]
         if unit[0] in "wW":
-            found.append(f"bill-{size}w")
+            found[f"bill-{size}w"] = f"{size}-week bill"
         elif linked:
-            found.append(f"tips-{size}y")
+            found[f"tips-{size}y"] = f"{size}-year TIPS"
         elif floating:
-            found.append(f"frn-{size}y")
+            found[f"frn-{size}y"] = f"{size}-year FRN"
         elif size in _YEARS:
-            found.append(f"{_YEARS[size]}-{size}y")
-    return found or (["frn-2y"] if floating else [])
+            found[f"{_YEARS[size]}-{size}y"] = f"{size}-year {_YEARS[size]}"
+    return found or ({"frn-2y": "2-year FRN"} if floating else {})
+
+
+def _kinds(text: str) -> list[str]:
+    if _LINKERS.search(text):
+        return ["tips"]
+    if re.search(r"\bcash management\b", text, re.IGNORECASE):
+        return ["cmb"]
+    return [kind for kind in ("note", "bond", "bill") if re.search(rf"\b{kind}s?\b", text, re.IGNORECASE)]
+
+
+# The periods a question or a tool call can ask about. Days are those of UTC, and weeks start on Monday.
+PERIODS = (
+    "today", "tomorrow", "this week", "next week", "this month", "next month", "7 days", "14 days", "31 days",
+    "3 months", "year",
+)  # fmt: skip
+
+
+def span(period: str, now: datetime) -> tuple[datetime, datetime, str]:
+    """From when to when a period lasts, and what to call it. Nothing before ``now`` is ahead."""
+    today = datetime.combine(now.astimezone(UTC).date(), time(0), UTC)
+    day = timedelta(days=1)
+    monday, first = today - today.weekday() * day, today.replace(day=1)
+    next_first = (first + 32 * day).replace(day=1)
+    dates = {
+        "today": (today, today + day),
+        "tomorrow": (today + day, today + 2 * day),
+        # At a weekend nothing is left of the week: it means the one about to start as well.
+        "this week": (today, monday + (14 if today.weekday() >= 5 else 7) * day),
+        "next week": (monday + 7 * day, monday + 14 * day),
+        "this month": (today, next_first),
+        "next month": (next_first, (next_first + 32 * day).replace(day=1)),
+    }
+    if period in dates:
+        start, end = dates[period]
+        return max(start, now), end, period
+    days = {"3 months": 92, "year": 365}.get(period) or int(period.split()[0])
+    return now, now + days * day, f"the next {period}"
 
 
 @dataclass(frozen=True)
@@ -139,28 +194,23 @@ class Question:
     named: Named
     ahead: bool  # it asks what comes
     results: bool  # it asks how auctions went
-    days: int  # how far ahead to look
+    period: str  # how far ahead to look, one of PERIODS
 
     @property
     def asked(self) -> bool:
         return self.ahead or self.results
 
 
-def read(question: str, today: date | None = None) -> Question:
+def read(question: str) -> Question:
     what, lowered = named(question), question.lower()
     agenda = _AGENDA.search(lowered) is not None
     when = _ASKS_WHEN.search(lowered) is not None or _ASKS_WHEN_DOES.search(lowered) is not None
     ahead = agenda or (when and bool(what.topics or what.auctions))
-    if re.search(r"\b(?:today|tomorrow)\b", lowered):
-        days = 2
-    elif re.search(r"\b(?:this|coming) week\b", lowered):
-        days = 7
-    elif "next week" in lowered:
-        days = 13 - (today or utcnow().date()).weekday()  # until its Sunday
-    elif "month" in lowered:
-        days = 31
-    else:
-        days = 365 if what.topics or what.auctions else 14
+    period = next((p for p in PERIODS[:6] if re.search(rf"\b{p}\b", lowered)), None)
+    if period is None and (coming := re.search(r"\bcoming (week|month)\b", lowered)):
+        period = "7 days" if coming[1] == "week" else "31 days"
+    if period is None:
+        period = "year" if what.topics or what.auctions else "14 days"
     # "When is the next auction" is about a date, "how did the last auction go" about its result.
     results = what.auctions and (not ahead or re.search(r"\b(?:last|latest|recent|results?)\b", lowered) is not None)
-    return Question(what, ahead, results, days)
+    return Question(what, ahead, results, period)
