@@ -131,8 +131,15 @@ class Toolbox:
         # License enforcement point 3: data not cleared for this kind of model is never retrieved.
         self.channel: access.Channel = "model_external" if external else "model_local"
         self.extra = extra or {}
+        self.companies: list[UUID] | None = None  # those an answer rested on, when it is repeated
 
     # --- helpers ----------------------------------------------------------------------------------
+
+    def tracked_companies(self, limit: int) -> list[EntityOut]:
+        """The companies that a question about "all of them" means."""
+        if self.companies is None:
+            return access.find_entities(self.session, self.scope, tracked=True, limit=limit)
+        return access.entities(self.session, self.scope, self.companies)
 
     def resolve(self, name: str) -> tuple[InstrumentOut, EntityOut | None]:
         name = (name or "").strip()[:80]

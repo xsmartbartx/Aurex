@@ -151,11 +151,12 @@ def _securities(text: str) -> dict[str, str]:
 
 
 def _kinds(text: str) -> list[str]:
-    if _LINKERS.search(text):
-        return ["tips"]
-    if re.search(r"\bcash management\b", text, re.IGNORECASE):
-        return ["cmb"]
-    return [kind for kind in ("note", "bond", "bill") if re.search(rf"\b{kind}s?\b", text, re.IGNORECASE)]
+    found = []
+    for kind, words in (("tips", _LINKERS.pattern), ("cmb", r"\bcash management\b")):
+        # The noun after the words belongs to them: "inflation-linked notes" are not notes.
+        text, named_so = re.subn(rf"(?:{words})(?: (?:notes?|bonds?|bills?))?", " ", text, flags=re.IGNORECASE)
+        found += [kind] if named_so else []
+    return found + [kind for kind in ("note", "bond", "bill") if re.search(rf"\b{kind}s?\b", text, re.IGNORECASE)]
 
 
 # The periods a question or a tool call can ask about. Days are those of UTC, and weeks start on Monday.

@@ -42,28 +42,38 @@ def owners(filings: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     A company can have classes of shares that an owner calls by the same name and reports on the same day. Those are
     stakes of their own, without a comparison. An owner who falls below 5% says so once and then stops, so what it
     holds since is not known.
+
+    Reports under one number or under one name are of one owner: a group can file under the number of another member,
+    and a holding company can get a new number.
     """
-    by_holder: dict[str, list[dict[str, Any]]] = {}
+    groups: dict[str, list[dict[str, Any]]] = {}  # every number and name of an owner leads to the same list
     for filing in filings:
-        if filing["holder"] and filing["percent"] is not None:
-            by_holder.setdefault(filing["holder_key"] or filing["holder"].casefold(), []).append(filing)
+        if not filing["holder"] or filing["percent"] is None:
+            continue
+        keys = [key for key in (filing["holder_key"], filing["holder"].casefold()) if key]
+        known = {id(groups[key]): groups[key] for key in keys if key in groups}
+        reports = [report for group in known.values() for report in group] + [filing]
+        for key, group in groups.items():
+            if id(group) in known:
+                groups[key] = reports
+        groups |= dict.fromkeys(keys, reports)
     found = []
-    for reports in by_holder.values():
+    for reports in {id(group): group for group in groups.values()}.values():
         classes: dict[str, list[dict[str, Any]]] = {}
         for report in reports:
             classes.setdefault(report["share_class"].casefold(), []).append(report)
         stakes = [stake for of_class in classes.values() for stake in _latest(of_class)]
         # An exit from one class, or from the shares of a former registrant, says little next to a stake still held.
-        held = [stake for stake in stakes if not stake["below"]]
-        found += held or [max(stakes, key=lambda stake: stake["percent"])]
+        held = [stake for stake in stakes if not stake["below"]] or [max(stakes, key=lambda stake: stake["percent"])]
+        found += [stake | {"stakes": len(held)} for stake in held]
     return sorted(found, key=lambda o: (o["below"], -o["percent"], o["holder"]))
 
 
 def _latest(reports: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """The last stakes one owner reported under one name of a class."""
     days = sorted({r["filed_on"] for r in reports}, reverse=True)
-    last, earlier = ([r for r in reports if r["filed_on"] == day] for day in (days + days)[:2])
-    before = earlier[0] if len(days) > 1 and len(last) == len(earlier) == 1 and earlier[0]["percent"] else None
+    last, earlier = (_standing([r for r in reports if r["filed_on"] == day]) for day in (days + days)[:2])
+    before = earlier[0] if len(days) > 1 and len(last) == len(earlier) == 1 else None
     return [
         {
             "holder": report["holder"],
@@ -82,6 +92,15 @@ def _latest(reports: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         }
         for report in last
     ]
+
+
+def _standing(reports: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Reports of one day without those that an amendment filed later on the same day replaces."""
+
+    def replaced(report: dict[str, Any]) -> bool:
+        return any(r["form"] == f"{report['form']}/A" and r["filed_at"] > report["filed_at"] for r in reports)
+
+    return [report for report in reports if not replaced(report)]
 
 
 def results_a_year_ago(filings: Iterable[dict[str, Any]], today: date, *, ahead: int) -> date | None:

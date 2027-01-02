@@ -307,6 +307,7 @@ _WRITES = re.compile(
 # A verb that opens a question is not a part of the name after it. An adjective after it is not a name: "Are European".
 _OPENS = re.compile(r"(?:Does|Did|Has|Have|Had|Was|Were|Will|Are|Can|Could|Compare|Any)(?:\s|$)")
 _OF_A_PLACE = re.compile(r"\w+(?:an|ish|ese|ern)|French|Dutch|Swiss|Greek")
+_NAME = r"[A-Z][A-Za-z]*[a-z]{2,}"  # one word of a name, such as "Apple" or "JPMorgan"
 # Words of such a question that could be taken for a company.
 _FILING_NOISE = re.compile(r"\b(?:CEO|CFO|COO|SEC|8-?K|10-?[KQ]|13[DG]|[Ss]chedule|[Ff]orm)\b")
 
@@ -315,6 +316,13 @@ def _filing_kinds(question: str) -> list[str | None]:
     """At most two things asked about filings; "the latest filings" only when nothing more exact is asked."""
     found = [kind for pattern, kind in _FILINGS if re.search(pattern, question)]
     return [kind for kind in found if kind][:2] or found[:1]
+
+
+def _without_dates(question: str) -> str:
+    """A question without the parts that ask when results come. "How high are its earnings" is another question."""
+    asks = next(pattern for pattern, kind in _FILINGS if kind == "results")
+    parts = re.split(r"[?;!]|(?=\b(?:how|what|which|where|why|who|when|show|give|compare)\b)", question)
+    return " ".join(re.sub(r"\b(?:earnings|results)\b", " ", p) if re.search(asks, p) else p for p in parts)
 
 
 def _filing_input(kind: str | None) -> dict[str, str | None]:
@@ -420,16 +428,17 @@ class OfflineEngine:
                 security = question if dates.named.securities or dates.named.groups else None
                 sections.append(("Treasury auctions", self._auctions(call("auction_results", security=security))))
         # The words that name events are not names of companies or indicators.
-        may_file = "company_filings" in available and not on_calendar
+        may_file = "company_filings" in available
         text = dates.named.rest if on_calendar else question
         subjects, unmatched = self._subjects(run, call, _FILING_NOISE.sub(" ", text) if may_file else text)
-        if subjects and not any(subject["has_issuer"] for subject in subjects):
-            may_file = False  # a rate or a currency has no filings
+        # A rate or a currency has no filings. Next to dates, filings are only meant when a company is named.
+        if (subjects or on_calendar) and not any(subject["has_issuer"] for subject in subjects):
+            may_file = False
         insider = "insider_trades" in available and _INSIDERS.search(lowered) is not None
-        filed = _filing_kinds(lowered) if may_file else []
+        filed = _filing_kinds(text.lower()) if may_file else []
         topic = re.sub(r"\bsales\b|\binterest(?:ed)? in\b", " ", lowered) if insider else lowered
         if "results" in filed:
-            topic = re.sub(r"\bearnings\b|\bresults\b", " ", topic)
+            topic = _without_dates(topic)
         wanted = [items for _, pattern, items in _TOPICS if re.search(pattern, topic)]
         # Insiders or filings alone are asked about: the answer is those, without the figures of every company answer.
         only_insiders = (insider or bool(filed)) and not wanted
@@ -556,7 +565,7 @@ class OfflineEngine:
             markets, missing = _named_futures(lowered)
             candidates += [f"COT.{key}" for key in markets]
         candidates += re.findall(r"\b[A-Z][A-Z0-9]{1,9}(?:\.[A-Z]{1,5})?\b", question)
-        for words in re.findall(r"\b[A-Z][a-z]{2,}(?:\s[A-Z][a-z]{2,}){0,2}\b", question):
+        for words in re.findall(rf"\b{_NAME}(?:\s{_NAME}){{0,2}}\b", question):
             opened = _OPENS.match(words)  # "Has Tesla" asks about Tesla, and "Has" alone is not Hasbro (HAS)
             name = words[opened.end() :] if opened else words
             if name and not (opened and _OF_A_PLACE.fullmatch(name)):
@@ -699,7 +708,8 @@ class OfflineEngine:
                 before = stake["previous_percent"]
                 change = f", after {_percent(before)} in the report before" if before is not None else ""
                 fell = ", below the 5% from which owners report" if stake["below"] else ""
-                what = "one class of shares" if stake["classes"] > 1 else "the shares"
+                named = stake["stakes"] > 1 and stake["share_class"]  # it holds more than one class
+                what = "one class of shares" if stake["classes"] > 1 else named or "the shares"
                 text = (
                     f"{stake['holder']} held {_percent(stake['percent'])} of {what}{when}{fell}{change}. "
                     f"Filed on {stake['filed']}."
@@ -713,7 +723,9 @@ class OfflineEngine:
             out.append((text, [again["id"]], False))
         if not count["filings"]:
             about = f" about “{result['topic'].lower()}”" if kind else ""
-            out.append((f"{count['of']}: no filings{about} over {result['range']}.", [count["id"]], False))
+            since = result.get("covered_from")
+            period = f"since {since}, the first day read" if since else f"over {result['range']}"
+            out.append((f"{count['of']}: no filings{about} {period}.", [count["id"]], False))
         for filing in result["filings"]:
             of = f", for {filing['event_date']}" if filing["event_date"] not in (None, filing["filed"]) else ""
             # The form can come from an owner or a bidder, so the sentence does not say that the company filed it.

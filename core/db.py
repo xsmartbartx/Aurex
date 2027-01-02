@@ -97,6 +97,7 @@ _READ_ONLY_FOR_APP = (
     "calendar_events",
     "insider_filings",
     "insider_transactions",
+    "company_filings",
     "jobs",
 )
 _CURRENT = "NULLIF(current_setting('app.tenant_id', true), '')::uuid"

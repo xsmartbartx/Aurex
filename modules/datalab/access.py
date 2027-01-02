@@ -487,6 +487,12 @@ def get_entity(session: Session, scope: Scope, entity_id: UUID) -> EntityOut:
     return EntityOut.model_validate(row)
 
 
+def entities(session: Session, scope: Scope, ids: Sequence[UUID]) -> list[EntityOut]:
+    """The companies with these ids, by name. One that no longer exists is left out."""
+    stmt = select(Entity).where(Entity.id.in_(ids), Entity.dataset_id.in_(allowed(session, scope)))
+    return [EntityOut.model_validate(r) for r in session.scalars(stmt.order_by(Entity.name))]
+
+
 def find_entities(
     session: Session, scope: Scope, *, tracked: bool | None = None, query: str = "", limit: int = 50
 ) -> list[EntityOut]:

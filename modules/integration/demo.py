@@ -244,7 +244,7 @@ def _company_filings(key: str, symbol: str, today: date) -> list[CompanyFilingIn
             found.append(
                 CompanyFilingIn(
                     entity_key=key,
-                    accession=f"DEMO-{symbol}-{day:%Y%m%d}-{form.replace(' ', '')}"[:30],
+                    accession=f"DEMO-{symbol}-{day:%Y%m%d}-{(items or [form.replace(' ', '')])[0]}"[:30],
                     form=form,
                     items=items or [],
                     filed_on=day,

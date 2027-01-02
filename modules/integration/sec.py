@@ -328,6 +328,7 @@ def _facts(cik: str, key: str) -> list[FactIn]:
 # --- Kinds of filings and large owners -------------------------------------------------------------
 
 MAX_UNREADABLE = 3  # filings of one run; more of them means that the layout changed
+PERMANENT = {"provider_not_found", "provider_oversized"}  # a document that the next run would not get either
 
 
 def fetch_filings(config: dict[str, Any], since: date | None) -> Batch:
@@ -370,11 +371,13 @@ def fetch_filings(config: dict[str, Any], since: date | None) -> Batch:
                 "url": f"{folder}/{primary}" if primary else f"{folder}/",
             }
             if stake and primary.endswith("primary_doc.xml"):  # data since December 2024, a page for readers before
-                raw = _get(f"{folder}/primary_doc.xml", max_bytes=5 * 1024 * 1024)
                 try:
+                    raw = _get(f"{folder}/primary_doc.xml", max_bytes=5 * 1024 * 1024)
                     batch.company_filings.append(CompanyFilingIn(**row, **_stake(parse_xml(raw, "Schedule 13"))))
                     continue
                 except (AurexError, PydanticValidationError, ValueError, InvalidOperation) as exc:
+                    if isinstance(exc, ProviderError) and exc.code not in PERMANENT:
+                        raise  # EDGAR is busy or down: the next run reads the form again
                     unreadable += 1  # listed without its holder
                     log("datalab", "sec.stake_unreadable", Severity.WARN, accession=accession, error=type(exc).__name__)
             batch.company_filings.append(CompanyFilingIn(**row))
@@ -408,15 +411,16 @@ def _stake(root: Element) -> dict[str, Any]:
         percent = number(first(person, "classPercent", "percentOfClass"))
         shares = first(person, "reportingPersonBeneficiallyOwnedAggregateNumberOfShares", "aggregateAmountOwned")
         if percent is not None:
-            reports.append((percent, number(shares), first(person, "reportingPersonName")))
+            owner = first(person, "reportingPersonCIK")  # only Schedule 13D states it
+            reports.append((percent, number(shares), first(person, "reportingPersonName"), owner))
     if not reports:
         raise ValidationFailure("Schedule 13 without a holder")
-    percent, shares, holder = max(reports, key=lambda report: report[0])
+    percent, shares, holder, owner = max(reports, key=lambda report: report[0])
     held = first(root, "eventDateRequiresFilingThisStatement", "dateOfEvent")
     filer = next((first(e, "cik") for e in root.iter() if e.tag.rpartition("}")[2] == "filerCredentials"), "")
     return {
         "holder": holder[:200],
-        "holder_key": f"cik:{cik10(filer)}" if filer else "",
+        "holder_key": f"cik:{cik10(owner or filer)}" if owner or filer else "",
         "joint_holders": len(reports) - 1,
         "share_class": first(root, "securitiesClassTitle")[:120],
         "percent": percent,

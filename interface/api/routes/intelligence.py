@@ -226,9 +226,14 @@ def company_insiders(
 
 @router.get("/filings")
 def filing_overview(
-    scope: ScopeDep, db: DbDep, days: FilingDays = 90, topic: str | None = None, date: date_type | None = None
+    scope: ScopeDep,
+    db: DbDep,
+    days: FilingDays = 90,
+    topic: str | None = None,
+    date: date_type | None = None,
+    demonstration: bool = True,
 ) -> dict[str, Any]:
-    return filings.overview(db, scope, days=days, topic=topic, on=date)
+    return filings.overview(db, scope, days=days, topic=topic, on=date, demonstration=demonstration)
 
 
 @router.get("/companies/{entity_id}/filings")

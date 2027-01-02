@@ -379,7 +379,7 @@ export type FilingOverview = {
 export type Owner = {
   holder: string; share_class: string; joint_holders: number; percent: number; shares: number | null;
   previous_percent: number | null; held_on: string | null; filed_on: string; form: string; url: string | null;
-  accession: string; below: boolean; classes: number;
+  accession: string; below: boolean; classes: number; stakes: number;
 };
 export type FilingDetail = {
   company: FilingCompany; date: string; since: string; days: number; topics: FilingTopic[]; counts: Record<string, number>;

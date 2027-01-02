@@ -34,9 +34,12 @@ def collect(
             run.ledger.gap(f"{symbol} has no issuer that files reports.")
         entities = [entity] if entity else []
     else:
-        tracked = access.find_entities(box.session, box.scope, tracked=True, limit=MAX_COMPANIES)
+        tracked = box.tracked_companies(MAX_COMPANIES)
         read = [e for e in tracked if e.filings_since is not None]
         entities = [e for e in read if not e.meta.get("demonstration")] or read
+        if unread := [e.name for e in tracked if e.filings_since is None and not e.meta.get("demonstration")]:
+            more = f" and {len(unread) - 5} more" if len(unread) > 5 else ""
+            run.ledger.gap(f"Filings are not read yet for {', '.join(unread[:5])}{more}.")
     sources = _sources(box, run, entities, one=bool(company))
     known = [e for e in entities if e.id in sources]
     result: dict[str, Any] = {
@@ -68,11 +71,14 @@ def collect(
     by_id = {e.id: e for e in known}
     evidence = _Evidence(run, sources)
     recipe = {"tool": "company_filings", "input": {"company": symbol, "topic": topic, "item": item, "range": code}}
+    if not company:
+        recipe["companies"] = [str(e.id) for e in entities]
     result["count"] = evidence.count(known, sum(len(rows) for rows in found.values()), result["topic"], code, recipe)
     latest = sorted(((row, by_id[i]) for i, rows in found.items() for row in rows), key=lambda p: p[0]["filed_at"])
     for row, entity in latest[::-1][: LATEST if company else LATEST_OF_ALL]:
         result["filings"].append(evidence.filing(entity, row))
     since = max(e.filings_since for e in known)
+    result["covered_from"] = since.isoformat() if since > start else None
     if since > start:
         whose = f" of {known[0].name}" if company else " of some companies"
         run.ledger.gap(f"Filings{whose} are read from {since.isoformat()} on; earlier ones may be missing.")
@@ -170,17 +176,20 @@ class _Evidence:
 
     def stake(self, entity: EntityOut, stake: dict[str, Any]) -> dict[str, Any]:
         filed = stake["filed_on"].isoformat()
-        figures = [stake["shares"], stake["previous_percent"], float(stake["joint_holders"])]
+        figures = [stake["shares"], stake["previous_percent"], float(stake["joint_holders"]), filings.LARGE]
         item = self.ledger.add(
             "fact",
             f"Stake of {stake['holder']} in {entity.name}, reported on {filed}",
             key=("stake", str(entity.id), stake["accession"]),
             value=stake["percent"],
             unit="percent",
-            numbers=[*(n for n in figures if n is not None), *_digits(stake["holder"], stake["form"], entity.name)],
+            numbers=[
+                *(n for n in figures if n is not None),
+                *_digits(stake["holder"], stake["share_class"], stake["form"], entity.name),
+            ],
             source={**self.sources[entity.id], "entity_id": str(entity.id), "filed_at": filed, "url": stake["url"]},
         )
-        shown = ("holder", "share_class", "percent", "previous_percent", "shares", "form", "below", "classes")
+        shown = ("holder", "share_class", "percent", "previous_percent", "shares", "form", "below", "classes", "stakes")
         held = stake["held_on"].isoformat() if stake["held_on"] else None
         return {"id": item.id, **{k: stake[k] for k in shown}, "held_on": held, "filed": filed}
 

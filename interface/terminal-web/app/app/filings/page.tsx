@@ -11,7 +11,7 @@ import { countOf, filingText, stakeChange, stakeText } from "@/lib/filings";
 import { fmtCompact, fmtDate, fmtPoints } from "@/lib/format";
 import { useApi, useStored } from "@/lib/hooks";
 import { type Sort, sortRows } from "@/lib/macro";
-import type { Filing, FilingDetail, FilingOverview, FilingRow, FilingTopic, Owner } from "@/lib/types";
+import type { Filing, FilingCompany, FilingDetail, FilingOverview, FilingRow, FilingTopic, Owner } from "@/lib/types";
 
 const PERIODS = [
   { value: "30", label: "1M" }, { value: "90", label: "3M" }, { value: "365", label: "1Y" }, { value: "1095", label: "3Y" },
@@ -227,25 +227,27 @@ function Filings() {
   const [chosenScope, setScope] = useState<"all" | "company" | null>(null);
   const scope = chosenScope ?? (linked ? "company" : "all");
   const query = { days: Number(period), ...(on ? { date: on } : {}), ...(topic ? { topic } : {}) };
-  const overview = useApi<FilingOverview>("/intelligence/filings", query);
+  const overview = useApi<FilingOverview>("/intelligence/filings", { ...query, demonstration });
   const { error, reload } = overview;
   const data = overview.data ?? overview.previous; // a click on a topic keeps the page while the longer list loads
   const today = new Date().toISOString().slice(0, 10);
 
   const rows = useMemo(() => {
-    const real = (data?.companies ?? []).filter((c) => !c.demonstration || c.id === linked);
+    const real = (data?.companies ?? []).filter((c) => !c.demonstration);
     return demonstration || !real.length ? (data?.companies ?? []) : real;
-  }, [data, demonstration, linked]);
+  }, [data, demonstration]);
   const hasDemo = data?.companies.some((c) => c.demonstration) && data.companies.some((c) => !c.demonstration);
   const newest = useMemo(
     () => [...rows].sort((a, b) => (b.last_filed ?? "").localeCompare(a.last_filed ?? ""))[0], [rows]);
-  const chosen = rows.find((row) => row.id === (linked ?? picked)) ?? newest ?? null;
+  // A link can name a company that the list leaves out, so it is asked for by itself and never replaced by another.
+  const chosenId = linked ?? (rows.find((row) => row.id === picked) ?? newest)?.id ?? null;
   const choose = (id: string) => {
     setPicked(id);
     setScope("company");
     if (linked) router.replace("/app/filings", { scroll: false });
   };
-  const detail = useApi<FilingDetail>(chosen ? `/intelligence/companies/${chosen.id}/filings` : null, query);
+  const detail = useApi<FilingDetail>(chosenId ? `/intelligence/companies/${chosenId}/filings` : null, query);
+  const chosen: FilingCompany | null = rows.find((row) => row.id === chosenId) ?? detail.data?.company ?? null;
 
   const visible = new Set(rows.map((row) => row.id));
   const all = (data?.filings ?? []).filter((filing) => filing.company && visible.has(filing.company.id)

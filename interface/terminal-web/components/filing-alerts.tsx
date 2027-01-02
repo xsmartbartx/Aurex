@@ -31,12 +31,12 @@ function Form({ companies, topics, onAdded }: { companies: FilingCompany[]; topi
     <form onSubmit={add} className="flex flex-col gap-2.5 text-[12.5px] text-dim">
       <div className="flex flex-wrap items-center gap-2">
         Tell me when
-        <select value={company} onChange={(e) => setCompany(e.target.value)} aria-label="Company" className={cx(ALERT_SELECT, "max-w-44")}>
+        <select value={company} disabled={busy} onChange={(e) => { setCompany(e.target.value); setMessage(null); }} aria-label="Company" className={cx(ALERT_SELECT, "max-w-44")}>
           <option value="">any tracked company</option>
           {companies.map((c) => <option key={c.id} value={c.id}>{c.ticker ?? c.name}</option>)}
         </select>
         has a new filing about
-        <select value={topic} onChange={(e) => setTopic(e.target.value)} aria-label="Topic" className={cx(ALERT_SELECT, "max-w-full")}>
+        <select value={topic} disabled={busy} onChange={(e) => { setTopic(e.target.value); setMessage(null); }} aria-label="Topic" className={cx(ALERT_SELECT, "max-w-full")}>
           <option value={ANY_TOPIC}>anything</option>
           {topics.map((t) => <option key={t.key} value={t.key}>{t.name.toLowerCase()}</option>)}
         </select>

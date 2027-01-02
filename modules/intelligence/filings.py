@@ -21,12 +21,15 @@ from modules.processing import filings as engine
 MAX_LISTED = 300
 RESULTS_AHEAD = 60  # days in which a company that published results a year ago is listed
 DAYS_BACK = 1100  # as far as filings are read
+FIRST_DAY = date(1996, 1, 1)  # companies file electronically since then
 
 
 def _period(days: int, on: date | None) -> tuple[date, date]:
     today = utcnow().date()
     if on is not None and on > today:
         raise ValidationFailure("The date cannot be in the future")
+    if on is not None and on < FIRST_DAY:
+        raise ValidationFailure(f"Choose a date from {FIRST_DAY.isoformat()} on")
     end = on or today
     return end - timedelta(days=days), end
 
@@ -61,9 +64,16 @@ def _topic_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def overview(
-    session: Session, scope: Scope, *, days: int, topic: str | None = None, on: date | None = None
+    session: Session,
+    scope: Scope,
+    *,
+    days: int,
+    topic: str | None = None,
+    on: date | None = None,
+    demonstration: bool = True,
 ) -> dict[str, Any]:
-    """Filings of every tracked company in the period, the latest first, and how many each has of each topic."""
+    """Filings of every tracked company in the period, the latest first, and how many each has of each topic. Without
+    ``demonstration`` the list leaves out filings of fictional companies, unless there are no others."""
     _check_topic(topic)
     start, end = _period(days, on)
     entities = [
@@ -73,9 +83,13 @@ def overview(
     ]
     ids = [e.id for e in entities]
     found, sources = access.company_filings(session, scope, ids, start=start, as_of=end)
-    results, _ = access.company_filings(
-        session, scope, ids, start=end - timedelta(days=400), as_of=end, topic="results"
+    results, more = access.company_filings(
+        session, scope, ids, start=end - timedelta(days=DAYS_BACK), as_of=end, topic="results"
     )
+    sources += [source for source in more if source.dataset not in {s.dataset for s in sources}]
+    left_out = {e.id for e in entities if e.meta.get("demonstration")} if not demonstration else set()
+    if len(left_out) == len(entities):
+        left_out = set()
     companies, listed = [], []
     for entity in entities:
         rows = found.get(entity.id, [])
@@ -89,6 +103,8 @@ def overview(
                 "results": _results(results.get(entity.id, []), end),
             }
         )
+        if entity.id in left_out:
+            continue
         named = {k: about[k] for k in ("id", "name", "ticker", "demonstration")}
         listed += [{**row, "company": named} for row in rows if topic is None or topic in row["topics"]]
     listed.sort(key=lambda f: f["filed_at"], reverse=True)

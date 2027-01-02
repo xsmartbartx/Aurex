@@ -7,16 +7,19 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import ProgrammingError
 
 from core.config import get_settings
-from core.db import system_session
+from core.db import system_session, tenant_session
 from core.filings import FORMS, ITEMS, TOPICS
 from core.types import utcnow
 from modules.analysis.engine import Limits, RunContext
 from modules.datalab.ingestion import _move, run_dataset
 from modules.datalab.models import CompanyFiling, ConnectorRun, Dataset, Entity, Instrument, LicenseRecord
 from modules.datalab.news import take_filing_news
-from modules.intelligence.offline import OfflineEngine, _filing_kinds
+from modules.integration import demo
+from modules.intelligence import filings
+from modules.intelligence.offline import OfflineEngine, _filing_kinds, _without_dates
 from modules.intelligence.tools import AGENTS, Toolbox
 from modules.markets import filing_alerts
 from modules.markets.models import AlertRule
@@ -61,6 +64,7 @@ def stake(holder: str, percent: str, filed: date, **changes):
         "accession": f"{holder}-{filed}-{percent}",
         "form": "SCHEDULE 13G/A",
         "filed_on": filed,
+        "filed_at": datetime(filed.year, filed.month, filed.day, 21, tzinfo=UTC),
         "url": None,
         "holder": holder,
         "holder_key": "",
@@ -105,6 +109,37 @@ def test_stakes_in_several_classes_are_not_compared_with_each_other():
     assert [(o["share_class"], o["percent"]) for o in engine.owners(left_one)] == [("Class A", 5.8)]
 
 
+def test_reports_of_one_owner_belong_together_whoever_files_them():
+    parent = [
+        stake("Parent Holdings", "9", date(2026, 1, 5), holder_key="cik:22"),
+        stake("Parent Holdings", "8", date(2026, 6, 5), holder_key="cik:33"),  # a new number of the same owner
+        stake("PARENT HOLDINGS", "7.5", date(2026, 9, 5), holder_key="cik:22"),
+        stake("Parent Holdings Renamed", "7", date(2026, 11, 5), holder_key="cik:33"),
+        stake("Somebody Else", "6", date(2026, 11, 5), holder_key="cik:44"),
+    ]
+    for order in (parent, parent[::-1]):
+        found = engine.owners(order)
+        assert [(o["holder"], o["percent"], o["previous_percent"]) for o in found] == [
+            ("Parent Holdings Renamed", 7, 7.5),
+            ("Somebody Else", 6, None),
+        ]
+
+
+def test_an_amendment_of_the_same_day_replaces_the_report():
+    day = date(2026, 4, 1)
+    first = stake("Alpha Fund", "7", day, form="SCHEDULE 13G")
+    out = stake("Alpha Fund", "0", day, filed_at=first["filed_at"] + timedelta(minutes=30))
+    assert [(o["percent"], o["below"], o["classes"]) for o in engine.owners([out, first])] == [(0, True, 1)]
+    # The other way round they are two stakes: nothing was amended yet.
+    other = stake("Alpha Fund", "0", day, filed_at=first["filed_at"] - timedelta(minutes=30))
+    assert [(o["percent"], o["classes"]) for o in engine.owners([first, other])] == [(7, 2)]
+
+
+def test_a_stake_after_none_is_compared_with_zero():
+    (back,) = engine.owners([stake("Alpha Fund", "6", ago(5)), stake("Alpha Fund", "0", ago(300))])
+    assert back["previous_percent"] == 0
+
+
 def test_results_a_year_ago_name_last_years_day_until_this_years_are_out():
     def results(*days):
         return [{"topics": ["results"], "filed_on": day} for day in days]
@@ -136,11 +171,11 @@ def schedule_13g(*persons, event="12/31/2025", filer="0000000077", title="Common
     {people}</formData></edgarSubmission>"""
 
 
-def schedule_13d(name, shares, percent):
+def schedule_13d(name, shares, percent, owner="0000000088"):
     return f"""<?xml version="1.0"?><edgarSubmission xmlns="http://www.sec.gov/edgar/schedule13D"><headerData><filerInfo>
     <filer><filerCredentials><cik>0000000088</cik></filerCredentials></filer></filerInfo></headerData><formData>
     <coverPageHeader><securitiesClassTitle>Common Stock</securitiesClassTitle><dateOfEvent>06/16/2026</dateOfEvent>
-    </coverPageHeader><reportingPersons><reportingPersonInfo><reportingPersonCIK>0000000088</reportingPersonCIK>
+    </coverPageHeader><reportingPersons><reportingPersonInfo><reportingPersonCIK>{owner}</reportingPersonCIK>
     <reportingPersonName>{name}</reportingPersonName><aggregateAmountOwned>{shares}</aggregateAmountOwned>
     <percentOfClass>{percent}</percentOfClass></reportingPersonInfo></reportingPersons></formData></edgarSubmission>"""
 
@@ -178,7 +213,8 @@ class Edgar:
         accession = path.split("/")[-2]
         self.read.append(accession)
         bodies = {r[0].replace("-", ""): r[3] for rows in self.filings.values() for r in rows}
-        return httpx.Response(200, text=bodies[accession])
+        body = bodies[accession]
+        return httpx.Response(body) if isinstance(body, int) else httpx.Response(200, text=body)
 
 
 @pytest.fixture
@@ -292,6 +328,31 @@ def test_an_unreadable_schedule_is_listed_without_a_holder_but_a_new_layout_stop
         assert session.scalar(select(func.count()).where(CompanyFiling.entity_id == issuer)) == 1
 
 
+def test_a_document_that_is_gone_does_not_stop_the_run_but_a_busy_server_does(edgar, issuer, make_account):
+    edgar.filings[CIK] = [("g-1", "SCHEDULE 13G", ago(2), 404), ("k-1", "8-K", ago(3), "5.02")]
+    assert _import().status == "success"
+    page = _company(make_account(), issuer)
+    assert [f["form"] for f in page["filings"]] == ["SCHEDULE 13G", "8-K"] and page["owners"] == []
+    edgar.filings[CIK].insert(0, ("g-2", "SCHEDULE 13G", ago(1), 503))
+    assert _import().status == "failed"
+    edgar.filings[CIK][0] = ("g-2", "SCHEDULE 13G", ago(1), OWNER)
+    assert _import().stored["company_filings"] == 1  # read again once the server answers
+
+
+def test_the_owner_of_a_joint_schedule_13d_keeps_its_own_number(edgar, issuer):
+    edgar.filings[CIK] = [("d-1", "SCHEDULE 13D", ago(2), schedule_13d("Parent", "10", "9", owner="0000000022"))]
+    _import()
+    with system_session() as session:
+        key = session.scalar(select(CompanyFiling.holder_key).where(CompanyFiling.entity_id == issuer))
+    assert key == "cik:0000000022"
+
+
+def test_requests_cannot_change_shared_filings(make_account):
+    scope = make_account().scope()
+    with tenant_session(scope.tenant_id) as session, pytest.raises(ProgrammingError, match="permission denied"):
+        session.execute(delete(CompanyFiling))
+
+
 def test_coverage_starts_where_the_list_of_recent_filings_ends(edgar, issuer, make_account):
     edgar.filings[CIK] = [("k-1", "8-K", ago(20), "8.01"), ("k-0", "8-K", ago(200), "8.01")]
     edgar.older = True
@@ -385,6 +446,29 @@ def test_overview_counts_every_topic_and_lists_the_chosen_one(edgar, issuer, mak
     assert warnings["companies"][0]["topics"].keys() - {"warnings"}  # the counts do not follow the chosen topic
 
 
+def test_last_results_are_the_same_in_the_overview_and_have_a_source(edgar, issuer, make_account):
+    edgar.filings[CIK] = [("k-1", "8-K", ago(450), "2.02")]
+    _import()
+    account = make_account()
+    page = account.get(OVERVIEW, params={"days": 1}).json()
+    row = next(c for c in page["companies"] if c["id"] == str(issuer))
+    assert row["filings"] == 0 and row["results"]["last"] == ago(450).isoformat()
+    assert row["results"]["last"] == _company(account, issuer, days=30)["results"]["last"]
+    assert [s["dataset"] for s in page["sources"]].count("sec-filings") == 1
+
+
+def test_fictional_companies_do_not_push_real_filings_out_of_the_list(edgar, issuer, make_account, monkeypatch):
+    edgar.filings[CIK] = [("k-1", "8-K", ago(300), "8.01")]
+    _import()
+    monkeypatch.setattr(filings, "MAX_LISTED", 5)
+    account = make_account()
+    every = account.get(OVERVIEW, params={"days": 365}).json()
+    assert len(every["filings"]) == 5 and all(f["company"]["demonstration"] for f in every["filings"])
+    real = account.get(OVERVIEW, params={"days": 365, "demonstration": False}).json()
+    assert [f["company"]["id"] for f in real["filings"]] == [str(issuer)] and real["filings_total"] == 1
+    assert len(real["companies"]) == len(every["companies"])  # the page still offers to show them
+
+
 def test_a_company_whose_filings_were_not_read_is_not_shown_as_quiet(issuer, make_account):
     account = make_account()
     assert str(issuer) not in [c["id"] for c in account.get(OVERVIEW).json()["companies"]]
@@ -397,6 +481,8 @@ def test_demonstration_companies_have_marked_filings(make_account):
     page = account.get(OVERVIEW, params={"days": 365}).json()
     orca = next(c for c in page["companies"] if c["ticker"] == "ORCA.DEMO")
     assert orca["demonstration"] and orca["topics"]["results"] >= 3 and orca["topics"]["reports"] >= 3
+    keys = [f.accession for f in demo._company_filings("demo:x", "PXLR", date(2027, 1, 2))]
+    assert len(keys) == len(set(keys))  # one day can have two Forms 8-K
     detail = _company(account, orca["id"], days=700)
     assert {o["holder"] for o in detail["owners"]} == {"Harbor Lane Index Funds", "Tidewater Partners"}
     assert detail["sources"][0]["license_class"] == "demonstration"
@@ -404,7 +490,14 @@ def test_demonstration_companies_have_marked_filings(make_account):
 
 def test_bad_input_and_anonymous_requests_are_refused(make_account):
     account = make_account()
-    for params in ({"days": 0}, {"days": 5000}, {"topic": "rumours"}, {"date": "2999-01-01"}, {"date": "soon"}):
+    for params in (
+        {"days": 0},
+        {"days": 5000},
+        {"topic": "rumours"},
+        {"date": "2999-01-01"},
+        {"date": "0001-01-02"},
+        {"date": "soon"},
+    ):
         assert account.get(OVERVIEW, params=params).status_code == 422, params
     assert account.get(f"/intelligence/companies/{uuid4()}/filings").status_code == 404
     account.post("/auth/logout")
@@ -456,6 +549,61 @@ def test_questions_about_owners_management_and_warnings_are_answered(edgar, issu
     assert again["identical"] and again["checked"] == 1
     _, sections = _ask(account, "Are there any red flags at GDGT?")
     assert "Material cybersecurity incident" in sections["Gadget Test Corp"][0]
+
+
+def test_an_owner_of_two_classes_and_one_who_left(edgar, issuer, make_account):
+    edgar.filings[CIK] = [
+        ("o-3", "SCHEDULE 13G/A", ago(9), schedule_13g(("Founder", "100,000", "8"), title="Class A Common")),
+        ("o-2", "SCHEDULE 13G/A", ago(9), schedule_13g(("Founder", "100,000", "6"), title="Class C Common")),
+        ("o-1", "SCHEDULE 13G/A", ago(8), schedule_13g(("Leaver Fund", "100,000", "4.2"), filer="0000000078")),
+    ]
+    _import()
+    _, sections = _ask(make_account(), "Who owns Gadget?")
+    assert sections["Gadget Test Corp"] == [
+        f"Founder held 8% of Class A Common on 2025-12-31. Filed on {ago(9)}.",
+        f"Founder held 6% of Class C Common on 2025-12-31. Filed on {ago(9)}.",
+        f"Leaver Fund held 4.2% of the shares on 2025-12-31, below the 5% from which owners report. Filed on {ago(8)}.",
+    ]
+
+
+def test_none_is_said_only_of_the_days_that_were_read(edgar, issuer, make_account):
+    edgar.filings[CIK] = [("k-1", "8-K", ago(20), "8.01"), ("k-0", "8-K", ago(60), "8.01")]
+    edgar.older = True
+    _import()
+    _, sections = _ask(make_account(), "Any red flags at Gadget?")
+    assert sections["Gadget Test Corp"] == [
+        f"Gadget Test Corp: no filings about “warning signs” since {ago(59)}, the first day read."
+    ]
+
+
+def test_owners_next_to_a_date_and_figures_next_to_results(edgar, issuer, make_account):
+    edgar.filings[CIK] = [("o-1", "SCHEDULE 13G", ago(9), OWNER), ("k-1", "8-K", ago(5), "2.02")]
+    _import()
+    account = make_account()
+    _, sections = _ask(account, "Who owns Gadget, and when is the next Fed decision?")
+    assert "held 7.48% of the shares" in sections["Gadget Test Corp"][0]
+    _, sections = _ask(account, "When is the next Treasury auction, and what were the last results?")
+    assert "Filings of the tracked companies" not in sections  # the results are those of auctions
+
+
+def test_an_answer_about_every_company_is_repeated_with_the_same_companies(edgar, issuer, make_account):
+    edgar.filings[CIK] = [("k-1", "8-K", ago(9), "2.02")]
+    _import()
+    account = make_account()
+    with system_session() as session:
+        source = session.get(Entity, issuer).dataset_id
+        session.add(
+            Entity(key="cik:0000770099", cik="0000770099", name="Beta Test Corp", dataset_id=source, tracked=True)
+        )
+    record, _ = _ask(account, "Any red flags in the tracked companies?")
+    assert "Filings are not read yet for Beta Test Corp." in record["answer"]["gaps"]
+    with system_session() as session:
+        beta = session.scalar(select(Entity).where(Entity.key == "cik:0000770099"))
+        beta.filings_since = ago(400)
+    again = account.post(f"/intelligence/questions/{record['id']}/reproduce").json()
+    with system_session() as session:
+        session.execute(delete(Entity).where(Entity.key == "cik:0000770099"))
+    assert again["identical"] and again["checked"] == 1, again
 
 
 def test_the_date_of_results_is_last_years_and_never_a_forecast(edgar, issuer, make_account):
@@ -547,6 +695,16 @@ def test_two_things_can_be_asked_at_once():
     assert _filing_kinds("any recent filings on a cyber incident?") == ["1.05"]
 
 
+def test_a_question_about_earnings_next_to_their_date_keeps_the_figures():
+    for question, left in (
+        ("when does apple report earnings?", False),
+        ("when do apple, microsoft and nvidia report earnings?", False),
+        ("when does apple report earnings, and how much were its earnings?", True),
+        ("how high are the earnings of apple, and when does it report results?", True),
+    ):
+        assert ("earnings" in _without_dates(question)) is left, question
+
+
 @pytest.mark.parametrize(
     ("question", "asked"),
     [
@@ -558,6 +716,7 @@ def test_two_things_can_be_asked_at_once():
         ("Which American companies were hacked?", []),
         ("Are European banks at risk?", []),
         ("Any new directors at Apple?", ["Apple"]),
+        ("Any red flags at JPMorgan, or at ExxonMobil?", ["JPMorgan", "ExxonMobil"]),
     ],
 )
 def test_which_names_a_question_holds(question, asked):
