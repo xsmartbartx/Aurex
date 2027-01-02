@@ -20,6 +20,7 @@ const EXAMPLES = [
   "Compare ORCA and PXLR on revenue growth, cash flows, debt and sensitivity to interest rates.",
   "How volatile was EURUSD over the last year, and where is the ECB deposit facility rate?",
   "Which insiders bought or sold the most over the last 6 months?",
+  "When is the next Fed decision, and how did the last 10-year Treasury auction go?",
   "Which datasets are stale or failing?",
 ];
 

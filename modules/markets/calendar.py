@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from core.errors import AurexError, NotFound, ValidationFailure
 from core.types import Scope, utcnow
 from modules.datalab import access
-from modules.datalab.schemas import EventOut
+from modules.datalab.schemas import EventOut, Provenance
 from modules.markets.service import MACRO_AREAS, MACRO_INDICATORS, MACRO_LOOKBACK_DAYS, _macro_code
 from modules.processing import ENGINE_VERSION
 from modules.processing.auctions import RECENT, recent_average
@@ -38,7 +38,14 @@ MAX_YEARS = 30
 COMPARE_DAYS = 1250
 
 
-def _latest(session: Session, scope: Scope, ref: str) -> dict[str, Any] | None:
+def latest_value(
+    session: Session,
+    scope: Scope,
+    ref: str,
+    *,
+    as_of: datetime | None = None,
+    channel: access.Channel | None = None,
+) -> tuple[dict[str, Any], Provenance] | None:
     """The last known value of an "indicator:area", or None when AUREX does not store it or the plan leaves it out."""
     key, _, area = ref.partition(":")
     item: dict[str, Any] = DEPOSIT_RATE
@@ -48,14 +55,15 @@ def _latest(session: Session, scope: Scope, ref: str) -> dict[str, Any] | None:
         item = next(i for i in MACRO_INDICATORS if i["key"] == key)
         code = _macro_code(item, area, next(source for prefix, _, source in MACRO_AREAS if prefix == area))
     try:
-        start = utcnow().date() - timedelta(days=MACRO_LOOKBACK_DAYS)
-        data = access.series_data(session, scope, code, start=start)
+        start = (as_of or utcnow()).date() - timedelta(days=MACRO_LOOKBACK_DAYS)
+        data = access.series_data(session, scope, code, start=start, as_of=as_of, channel=channel)
     except AurexError:
         return None
     if not data.points:
         return None
     last = data.points[-1]
-    return {"name": item["name"], "value": last.v, "date": last.t.date(), "frequency": item["frequency"]}
+    value = {"name": item["name"], "value": last.v, "date": last.t.date(), "frequency": item["frequency"]}
+    return value, data.provenance
 
 
 def agenda(
@@ -91,7 +99,8 @@ def agenda(
         item["latest"] = None
         if ref and event.scheduled_at > now and (event.title, ref) not in compared:
             compared.add((event.title, ref))  # only the next release continues from the latest value
-            item["latest"] = _latest(session, scope, ref)
+            latest = latest_value(session, scope, ref)
+            item["latest"] = latest[0] if latest else None
         items.append(item)
     return {
         "as_of": now,
@@ -134,15 +143,12 @@ def _results(events: Sequence[EventOut]) -> list[dict[str, Any]]:
     return sorted((row for rows in by_security.values() for row in rows), key=lambda row: row["at"])
 
 
-def _auctions(session: Session, scope: Scope, start: datetime, limit: int) -> list[EventOut]:
-    return access.calendar(session, scope, start=start, end=utcnow(), kinds=["auction"], limit=limit)
-
-
-def auctions(session: Session, scope: Scope, *, days: int = 60) -> dict[str, Any]:
+def auctions(session: Session, scope: Scope, *, days: int = 60, now: datetime | None = None) -> dict[str, Any]:
     """Results of the last days, newest first, and the securities that have a history."""
-    now = utcnow()
+    now = now or utcnow()
     since = now - timedelta(days=days)
-    results = _results(_auctions(session, scope, since - timedelta(days=COMPARE_DAYS), 5000))
+    start = since - timedelta(days=COMPARE_DAYS)
+    results = _results(access.calendar(session, scope, start=start, end=now, kinds=["auction"], limit=5000))
     latest = {row["security"]: row for row in results}
     return {
         "as_of": now,

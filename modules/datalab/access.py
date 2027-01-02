@@ -860,8 +860,48 @@ def calendar(
             entity_id=r.entity_id,
             meta=r.meta,
             dataset=datasets[r.dataset_id][0].code,
+            topic=event_topic(r.kind, r.key, r.meta),
         )
         for r in rows
+    ]
+
+
+FOLLOWED_KINDS = ("policy", "release", "auction")
+
+
+def event_topic(kind: str, key: str, meta: dict[str, Any]) -> str | None:
+    """What an event is one of: ``us-cpi``, ``fomc``, or the security of an auction, ``note-10y``."""
+    if kind not in FOLLOWED_KINDS:
+        return None
+    return meta.get("security") or key.split(":")[0]
+
+
+class TopicEvent(NamedTuple):
+    topic: str
+    title: str
+    kind: str
+    region: str | None
+    major: bool
+    at: datetime
+
+
+def event_topics(session: Session, scope: Scope, *, start: datetime, end: datetime) -> list[TopicEvent]:
+    """Events that repeat, oldest first, with what each is one of."""
+    rows = session.execute(
+        select(
+            CalendarEvent.key, CalendarEvent.title, CalendarEvent.kind, CalendarEvent.scheduled_at, CalendarEvent.meta
+        )
+        .where(
+            CalendarEvent.dataset_id.in_(allowed(session, scope)),
+            CalendarEvent.kind.in_(FOLLOWED_KINDS),
+            CalendarEvent.scheduled_at.between(start, end),
+        )
+        .order_by(CalendarEvent.scheduled_at, CalendarEvent.title)
+    )
+    return [
+        TopicEvent(topic, r.title, r.kind, r.meta.get("region"), bool(r.meta.get("major")), r.scheduled_at)
+        for r in rows
+        if (topic := event_topic(r.kind, r.key, r.meta))
     ]
 
 

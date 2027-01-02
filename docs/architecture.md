@@ -48,7 +48,7 @@ Where two product modules must be combined (a Monte Carlo run on a portfolio), t
 | Process | Command | Scaling |
 |---|---|---|
 | API | `uvicorn interface.api.main:app` | Stateless. The rate limiter is per process; run one process per host or enforce limits at the proxy. |
-| Worker | `python -m pipelines.worker` | Two lanes: interactive (AI answers) and background (imports, schedule). Several workers can share the queue (`FOR UPDATE SKIP LOCKED`). |
+| Worker | `python -m pipelines.worker` | Two lanes: interactive (AI answers) and background (imports, schedule); calendar reminders have a thread of their own. Several workers can share the queue (`FOR UPDATE SKIP LOCKED`). |
 | Migration | `python -m pipelines.bootstrap` | Idempotent; runs before the API and worker start. |
 | Web | `node server.js` (standalone) | Stateless. |
 

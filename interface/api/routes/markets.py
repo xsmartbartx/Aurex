@@ -17,7 +17,8 @@ from core.errors import ValidationFailure
 from interface.api.deps import DbDep, ScopeDep
 from modules.datalab import access
 from modules.logging import record_audit
-from modules.markets import calendar, positioning, service
+from modules.markets import calendar, positioning, reminders, service
+from modules.markets.topics import topics
 from modules.validation import Strict, clean_text
 
 router = APIRouter(prefix="/markets", tags=["markets"])
@@ -220,6 +221,12 @@ def screener(body: ScreenRequest, scope: ScopeDep, db: DbDep) -> dict:
     )
 
 
+@router.get("/calendar/topics")
+def calendar_topics(scope: ScopeDep, db: DbDep) -> dict:
+    """What a reminder can follow, with the next event of each."""
+    return {"items": topics(db, scope)}
+
+
 @router.get("/calendar")
 def calendar_agenda(
     scope: ScopeDep,
@@ -332,6 +339,13 @@ class InsiderAlertCreate(Strict):
     note: str = Field(default="", max_length=200)
 
 
+class EventAlertCreate(Strict):
+    topic: str = Field(min_length=1, max_length=60)  # a key of GET /markets/calendar/topics
+    minutes: int = Field(ge=service.MIN_LEAD, le=service.MAX_LEAD)
+    timezone: str = Field(default="UTC", min_length=1, max_length=64)  # of the times in the message
+    note: str = Field(default="", max_length=200)
+
+
 class AlertUpdate(Strict):
     active: bool | None = None
     threshold: Decimal | None = None
@@ -373,6 +387,11 @@ def create_insider_alert(body: InsiderAlertCreate, scope: ScopeDep, db: DbDep) -
         note=body.note,
     )
     return {"id": rule_id}
+
+
+@router.post("/alerts/events", status_code=201)
+def create_event_alert(body: EventAlertCreate, scope: ScopeDep, db: DbDep) -> dict:
+    return {"id": reminders.create_reminder(db, scope, **body.model_dump())}
 
 
 @router.patch("/alerts/{rule_id}")

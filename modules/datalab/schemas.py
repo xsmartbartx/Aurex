@@ -215,6 +215,7 @@ class EventOut(Out):
     entity_id: UUID | None = None
     meta: dict[str, Any] = {}
     dataset: str
+    topic: str | None = None  # what the event repeats: a release, a decision or the auctions of one security
 
 
 DatasetOut.model_rebuild()

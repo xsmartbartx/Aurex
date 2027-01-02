@@ -20,6 +20,7 @@ from modules.datalab import access
 from modules.datalab.news import InsiderNews
 from modules.logging import record_audit
 from modules.markets.models import AlertRule, Notification, Watchlist, WatchlistItem, Workspace
+from modules.markets.topics import topics
 from modules.processing import ENGINE_VERSION, insiders
 from modules.processing import fundamentals as fnd
 from modules.processing import series as calc
@@ -28,6 +29,8 @@ RANGES = {"1M": 31, "3M": 92, "6M": 183, "YTD": None, "1Y": 366, "3Y": 1096, "5Y
 INTERVALS = ("1D", "1W", "1M", "3M")
 CONDITIONS = ("above", "below", "crosses_above", "crosses_below", "change_pct_above", "change_pct_below")
 INSIDER_CONDITIONS = {"insider_purchase": insiders.PURCHASE, "insider_sale": insiders.SALE}
+EVENT_CONDITION = "event"
+MIN_LEAD, MAX_LEAD = 5, 7 * 1440  # minutes before an event
 
 
 def _range_start(range_code: str, today: date) -> date | None:
@@ -419,7 +422,9 @@ def list_alerts(session: Session, scope: Scope) -> list[dict[str, Any]]:
         select(AlertRule)
         .where(AlertRule.tenant_id == scope.tenant_id, AlertRule.user_id == scope.user_id)
         .order_by(AlertRule.created_at.desc())
-    )
+    ).all()
+    followed = any(rule.topic for rule in rows)
+    by_topic = {row["key"]: row for row in topics(session, scope)} if followed else {}
     out = []
     for rule in rows:
         series = prov = company = None
@@ -434,9 +439,12 @@ def list_alerts(session: Session, scope: Scope) -> list[dict[str, Any]]:
         out.append(
             {
                 "id": rule.id,
-                "kind": "insider" if rule.condition in INSIDER_CONDITIONS else "series",
+                "kind": _alert_kind(rule.condition),
                 "company": company,  # empty in a rule about insiders: every tracked company
                 "planned": rule.planned,
+                "topic": by_topic.get(rule.topic, {"key": rule.topic, "name": rule.topic, "next": None})
+                if rule.topic
+                else None,
                 "series": series,
                 "provenance": prov,
                 "condition": rule.condition,
@@ -449,6 +457,12 @@ def list_alerts(session: Session, scope: Scope) -> list[dict[str, Any]]:
             }
         )
     return out
+
+
+def _alert_kind(condition: str) -> str:
+    if condition == EVENT_CONDITION:
+        return "event"
+    return "insider" if condition in INSIDER_CONDITIONS else "series"
 
 
 def create_alert(
@@ -527,6 +541,11 @@ def _check_least(least: Decimal) -> None:
         raise ValidationFailure("The least value cannot be negative or above 1,000 trillion")
 
 
+def check_lead(minutes: Decimal) -> None:
+    if not MIN_LEAD <= minutes <= MAX_LEAD or minutes != int(minutes):
+        raise ValidationFailure("A reminder comes 5 minutes to 7 days before the event")
+
+
 def _may_add_alert(session: Session, scope: Scope) -> None:
     scope.require(ent.ALERTS)
     scope.require_role(Role.ANALYST)
@@ -570,6 +589,8 @@ def update_alert(
     if threshold is not None:
         if rule.condition in INSIDER_CONDITIONS:
             _check_least(threshold)
+        if rule.condition == EVENT_CONDITION:
+            check_lead(threshold)
         rule.threshold = threshold
     if note is not None:
         rule.note = note

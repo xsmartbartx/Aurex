@@ -46,15 +46,20 @@ class WatchlistItem(IdMixin, CreatedMixin, TenantMixin, Base):
 
 
 class AlertRule(IdMixin, CreatedMixin, TenantMixin, Base):
-    """Watches the value of a series, or the trades of insiders (``insider_purchase``, ``insider_sale``).
+    """Watches the value of a series, the trades of insiders (``insider_purchase``, ``insider_sale``) or the calendar
+    (``event``).
 
     A rule about insiders has no series: it watches one company, or every tracked one when ``entity_id`` is empty.
-    Its threshold is the least value in USD of the trades in one filing.
+    Its threshold is the least value in USD of the trades in one filing. A rule about the calendar names a topic, such
+    as ``us-cpi`` or ``major``; its threshold is the number of minutes before the event.
     """
 
     __tablename__ = "alert_rules"
     __table_args__ = (
-        CheckConstraint("(series_id IS NULL) = (condition IN ('insider_purchase', 'insider_sale'))", name="subject"),
+        CheckConstraint(
+            "(series_id IS NULL) = (condition IN ('insider_purchase', 'insider_sale', 'event'))", name="subject"
+        ),
+        CheckConstraint("(topic IS NOT NULL) = (condition = 'event')", name="topic"),
     )
 
     user_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), index=True)
@@ -65,9 +70,13 @@ class AlertRule(IdMixin, CreatedMixin, TenantMixin, Base):
     instrument_id: Mapped[UUID | None] = mapped_column(ForeignKey("instruments.id", ondelete="CASCADE"))
     condition: Mapped[str] = mapped_column(
         String(20)
-    )  # above, below, crosses_above, crosses_below, change_pct_above, change_pct_below, insider_purchase, insider_sale
+    )  # above, below, crosses_above, crosses_below, change_pct_above, change_pct_below, insider_*, event
     threshold: Mapped[Decimal] = mapped_column(Numeric(28, 10))
     planned: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())  # trades under a plan count
+    topic: Mapped[str | None] = mapped_column(String(60))
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC", server_default="UTC")  # of the times it writes
+    # Events told about already and their time then: {event id: time}. An event that moves is told again.
+    reminded: Mapped[dict[str, str]] = mapped_column(JSONB, default=dict, server_default="{}")
     note: Mapped[str] = mapped_column(String(200), default="")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     cooldown_minutes: Mapped[int] = mapped_column(Integer, default=1440)

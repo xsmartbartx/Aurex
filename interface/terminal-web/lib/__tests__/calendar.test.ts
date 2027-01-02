@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { auctionLine, auctionsIn, byDay, dayIn, dayTitle, distance, fmtOffering, periodOf, timeIn } from "../calendar";
+import {
+  auctionLine, auctionsIn, byDay, dayIn, dayTitle, describeReminder, distance, fmtOffering, isFollowed, periodOf, timeIn,
+} from "../calendar";
 import type { Auction, AuctionPoint, CalendarItem } from "../types";
 
 const at = (scheduled_at: string) => ({ id: scheduled_at, scheduled_at }) as CalendarItem;
@@ -43,5 +45,22 @@ describe("calendar", () => {
     const point = (t: string, indirect: number | null) => ({ t, indirect, rate: 4, bid_to_cover: 2.5 }) as AuctionPoint;
     const points = [point("2026-10-01", 60), point("2026-11-01", null), point("2026-12-01", 62), point("2026-12-01", 64)];
     expect(auctionLine(points, "indirect")).toEqual([{ t: "2026-10-01", v: 60 }, { t: "2026-12-01", v: 64 }]);
+  });
+
+  it("describes a reminder", () => {
+    const topic = { key: "us-cpi", name: "U.S. consumer prices (CPI)", next: null };
+    expect([15, 60, 1440, 90, 120, 2880].map((threshold) => describeReminder({ topic, threshold }).split(", ").at(-1)))
+      .toEqual(["15 minutes before", "1 hour before", "1 day before", "90 minutes before", "2 hours before", "2 days before"]);
+  });
+
+  it("knows which events a reminder covers", () => {
+    const event = (topic: string, major: boolean, region: "US" | "EA") => ({ topic, meta: { major, region } });
+    const rule = (key: string, active = true) => ({ active, topic: { key, name: key, next: null } });
+    const cpi = event("us-cpi", true, "US");
+    expect(isFollowed(cpi, [rule("us-cpi")])).toBe(true);
+    expect(isFollowed(cpi, [rule("us-cpi", false)])).toBe(false);
+    expect(isFollowed(cpi, [rule("major:US")])).toBe(true);
+    expect(isFollowed(cpi, [rule("major:EA"), rule("fomc")])).toBe(false);
+    expect(isFollowed(event("us-ppi", false, "US"), [rule("major")])).toBe(false);
   });
 });

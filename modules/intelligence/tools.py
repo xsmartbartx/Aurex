@@ -15,7 +15,7 @@ from core.types import Scope, utcnow
 from modules.analysis.engine import AgentSpec, RunContext, Tool
 from modules.datalab import access
 from modules.datalab.schemas import EntityOut, InstrumentOut, Provenance
-from modules.intelligence import insider_evidence
+from modules.intelligence import calendar_evidence, insider_evidence
 from modules.processing import ENGINE_VERSION
 from modules.processing import fundamentals as fnd
 from modules.processing import series as calc
@@ -56,6 +56,8 @@ AGENTS: dict[str, AgentSpec] = {
             "compare_companies",
             "correlation",
             "insider_trades",
+            "upcoming_events",
+            "auction_results",
         ),
     ),
     "earnings": AgentSpec(
@@ -76,7 +78,16 @@ AGENTS: dict[str, AgentSpec] = {
         "macro",
         "Macro Agent",
         "Examine relations between interest rates, inflation, currencies and markets.",
-        ("find_companies", "get_series", "correlation", "search_documents", "recent_documents", "impact_paths"),
+        (
+            "find_companies",
+            "get_series",
+            "correlation",
+            "search_documents",
+            "recent_documents",
+            "impact_paths",
+            "upcoming_events",
+            "auction_results",
+        ),
         "Describe scenarios and their conditions. A scenario is never a forecast.",
     ),
     "risk": AgentSpec(
@@ -368,6 +379,12 @@ class Toolbox:
         code = range.upper() if range and range.upper() in RANGE_DAYS else "1Y"
         start = (self.as_of or utcnow()).date() - timedelta(days=RANGE_DAYS[code])
         return insider_evidence.collect(self, run, company, code, start)
+
+    def upcoming_events(self, run: RunContext, about: str | None = None, days: int = 92) -> dict[str, Any]:
+        return calendar_evidence.events(self, run, about, days)
+
+    def auction_results(self, run: RunContext, security: str | None = None) -> dict[str, Any]:
+        return calendar_evidence.results(self, run, security)
 
     def search_documents(
         self, run: RunContext, query: str, company: str | None = None, source: str = "all"
@@ -790,6 +807,33 @@ class Toolbox:
                 "Without a company, the tracked companies with the largest purchases and sales.",
                 {"company": {**NULLABLE, "description": "Company, or null for every one"}, "range": range_schema},
                 self.insider_trades,
+            ),
+            Tool(
+                "upcoming_events",
+                "Dates ahead: interest rate decisions of the Fed and the ECB, releases of U.S. and euro area "
+                "statistics with the latest value they follow, and U.S. Treasury auctions. Times are in UTC.",
+                {
+                    "about": {
+                        **NULLABLE,
+                        "description": "What to look for, such as 'Fed', 'U.S. CPI', 'euro area GDP' or '10-year "
+                        "auction'; null for every major event",
+                    },
+                    "days": {"type": "integer", "enum": [2, 7, 14, 31, 92, 365], "description": "How far ahead"},
+                },
+                self.upcoming_events,
+            ),
+            Tool(
+                "auction_results",
+                "The last auctions of a U.S. Treasury security: rate, bid-to-cover ratio and who bought, each against "
+                "the average of the six auctions before.",
+                {
+                    "security": {
+                        **NULLABLE,
+                        "description": "Such as '10-year note', '13-week bill' or '5-year TIPS'; null for notes "
+                        "and bonds",
+                    }
+                },
+                self.auction_results,
             ),
             Tool(
                 "search_documents",

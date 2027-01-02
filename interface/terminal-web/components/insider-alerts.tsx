@@ -1,16 +1,12 @@
 "use client";
 
-import { Bell, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { api, describeError } from "@/lib/api";
-import { fmtDate } from "@/lib/format";
-import { useApi } from "@/lib/hooks";
 import { describeAlert, parseAmount } from "@/lib/insiders";
-import { useSession } from "@/lib/session";
 import type { InsiderAlert, InsiderCompany } from "@/lib/types";
-import { Button, cx, Empty, ErrorNote, Input, Modal, Skeleton } from "./ui";
+import { ALERT_SELECT as SELECT, AlertsButton, AlertsDialog, useAlerts } from "./alerts-dialog";
+import { Button, cx, Input } from "./ui";
 
-const SELECT = "h-8 min-w-0 rounded border border-line-strong bg-ink px-2 text-[12.5px] text-fg";
 const LARGE_SALE = "1,000,000";
 
 function Form({ companies, onAdded }: { companies: InsiderCompany[]; onAdded: () => void }) {
@@ -88,56 +84,15 @@ function Form({ companies, onAdded }: { companies: InsiderCompany[]; onAdded: ()
 
 /** Alerts on trades of insiders: a button that opens the form and the list of the alerts already set. */
 export function InsiderAlerts({ companies }: { companies: InsiderCompany[] }) {
-  const { can, me } = useSession();
-  const allowed = can("markets.alerts");
-  const { data, error, reload } = useApi<{ items: (InsiderAlert | { kind: "series" })[] }>(allowed ? "/markets/alerts" : null);
+  const alerts = useAlerts<InsiderAlert>("insider");
   const [open, setOpen] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
-  const mine = (data?.items ?? []).filter((item): item is InsiderAlert => item.kind === "insider");
-  const active = mine.filter((alert) => alert.active).length;
-  const change = (request: Promise<unknown>) => {
-    setFailed(null);
-    request.then(reload, (reason) => setFailed(describeError(reason)));
-  };
   return (
     <>
-      <Button size="sm" onClick={() => setOpen(true)} aria-haspopup="dialog">
-        <Bell size={13} className="mr-1 inline" />Alerts{active > 0 && <span className="num ml-1 text-gold">{active}</span>}
-      </Button>
-      <Modal open={open} onClose={() => setOpen(false)} title="Insider alerts" width="max-w-xl">
-        {!allowed ? (
-          <Empty title={`Alerts are not part of the ${me.tenant.plan_name} plan`}>Alerts start with the Pro plan.</Empty>
-        ) : (
-          <>
-            <Form companies={companies} onAdded={reload} />
-            {failed && <p role="alert" className="mt-2 text-[12px] text-down">{failed}</p>}
-            <div className="mt-3 max-h-72 overflow-auto border-t border-line">
-              {error ? <ErrorNote error={error} onRetry={reload} /> : !data ? <Skeleton rows={2} /> : mine.length === 0 ? (
-                <p className="py-3 text-[12px] text-faint">No alerts on insiders yet.</p>
-              ) : (
-                <ul className="divide-y divide-line">
-                  {mine.map((alert) => (
-                    <li key={alert.id} className="flex items-center gap-3 py-2 text-[12.5px]">
-                      <span className={cx("min-w-0", alert.active ? "text-fg" : "text-faint line-through")}>{describeAlert(alert)}</span>
-                      <span className="ml-auto shrink-0 text-[11px] text-faint">
-                        {alert.last_triggered_at ? `last sent ${fmtDate(alert.last_triggered_at)}` : "not sent yet"}
-                      </span>
-                      <button type="button" className="shrink-0 text-[11.5px] text-dim hover:text-fg"
-                              onClick={() => change(api.patch(`/markets/alerts/${alert.id}`, { active: !alert.active }))}>
-                        {alert.active ? "Pause" : "Resume"}
-                      </button>
-                      <button type="button" aria-label={`Delete alert: ${describeAlert(alert)}`} className="shrink-0 text-faint hover:text-down"
-                              onClick={() => change(api.delete(`/markets/alerts/${alert.id}`))}>
-                        <Trash2 size={13} />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </>
-        )}
-      </Modal>
+      <AlertsButton label="Alerts" alerts={alerts} onClick={() => setOpen(true)} />
+      <AlertsDialog title="Insider alerts" open={open} onClose={() => setOpen(false)} alerts={alerts}
+                    describe={describeAlert} empty="No alerts on insiders yet.">
+        <Form companies={companies} onAdded={alerts.reload} />
+      </AlertsDialog>
     </>
   );
 }
